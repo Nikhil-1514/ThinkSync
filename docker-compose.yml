@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: medibridge-postgres
+    environment:
+      POSTGRES_USER: medibridge
+      POSTGRES_PASSWORD: medibridge_dev_password
+      POSTGRES_DB: medibridge
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medibridge -d medibridge"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: ./backend
+    container_name: medibridge-backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://medibridge:medibridge_dev_password@postgres:5432/medibridge
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-docker-secret-key-change-in-prod}
+      CORS_ORIGINS: http://localhost:5173
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+
+volumes:
+  postgres_data:
