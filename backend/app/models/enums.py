@@ -86,3 +86,23 @@ class TransportStatus(str, enum.Enum):
     TRANSPORT_ARRANGED = "transport_arranged"
     TRANSPORT_UNAVAILABLE = "transport_unavailable"
     COMPLETED = "completed"
+
+
+class AppointmentStatus(str, enum.Enum):
+    SCHEDULED = "scheduled"
+    RESCHEDULED = "rescheduled"
+    CANCELLED = "cancelled"
+    COMPLETED = "completed"
+    MISSED = "missed"
+
+
+class AshaAssignmentStatus(str, enum.Enum):
+    REQUESTED = "requested"
+    ASSIGNED = "assigned"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    PATIENT_CONTACTED = "patient_contacted"
+    IN_PROGRESS = "in_progress"
+    FOLLOW_UP_REQUIRED = "follow_up_required"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"

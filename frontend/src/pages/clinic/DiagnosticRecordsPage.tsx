@@ -10,7 +10,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { clinicApi } from '../../api/clinic';
+import { directoryApi, type DiagnosticCentreItem } from '../../api/directory';
 import { extractApiError } from '../../api/client';
+import { AP_DISTRICTS } from '../../constants/apLocations';
 import type {
   DiagnosticTestInput,
   Patient,
@@ -21,6 +23,10 @@ import { Button } from '../../components/ui/Button';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { Input } from '../../components/ui/Input';
 import { LoadingState } from '../../components/ui/LoadingState';
+import {
+  OTHER_OPTION_VALUE,
+  SearchableSelect,
+} from '../../components/ui/SearchableSelect';
 
 const EMPTY_TEST_ROW = (): DiagnosticTestInput => ({
   raw_test_name: '',
@@ -40,6 +46,9 @@ export const DiagnosticRecordsPage: React.FC = () => {
   const { patientId: routePatientId } = useParams<{ patientId: string }>();
 
   const [patients, setPatients] = useState<Patient[]>([]);
+  const [centres, setCentres] = useState<DiagnosticCentreItem[]>([]);
+  const [centreDistrictFilter, setCentreDistrictFilter] = useState('');
+  const [loadingCentres, setLoadingCentres] = useState(true);
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
     routePatientId ?? ''
   );
@@ -56,12 +65,17 @@ export const DiagnosticRecordsPage: React.FC = () => {
   // Report upload state
   const [reportTitle, setReportTitle] = useState('');
   const [reportRefNumber, setReportRefNumber] = useState('');
+  const [reportCentreSelect, setReportCentreSelect] = useState('');
   const [reportCentre, setReportCentre] = useState('');
+  const [reportCentreLocation, setReportCentreLocation] = useState('');
   const [reportDate, setReportDate] = useState('');
   const [reportFile, setReportFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
 
   // Manual test entries state
+  const [testCentreSelect, setTestCentreSelect] = useState('');
+  const [testCentreManual, setTestCentreManual] = useState('');
+  const [testCentreLocation, setTestCentreLocation] = useState('');
   const [testRows, setTestRows] = useState<DiagnosticTestInput[]>([
     EMPTY_TEST_ROW(),
   ]);
@@ -71,8 +85,12 @@ export const DiagnosticRecordsPage: React.FC = () => {
   useEffect(() => {
     const loadPatientList = async () => {
       try {
-        const res = await clinicApi.listPatients({ page_size: 100 });
+        const [res, dcRes] = await Promise.all([
+          clinicApi.listPatients({ page_size: 100 }),
+          directoryApi.listDiagnosticCentres(),
+        ]);
         setPatients(res.items);
+        setCentres(dcRes);
         if (!routePatientId && res.items.length > 0 && !selectedPatientId) {
           setSelectedPatientId(res.items[0].id);
         }
@@ -80,6 +98,7 @@ export const DiagnosticRecordsPage: React.FC = () => {
         setError(extractApiError(err, 'Failed to load patients'));
       } finally {
         setLoading(false);
+        setLoadingCentres(false);
       }
     };
     void loadPatientList();
@@ -121,6 +140,11 @@ export const DiagnosticRecordsPage: React.FC = () => {
       return;
     }
 
+    if (reportCentreSelect === OTHER_OPTION_VALUE && !reportCentre.trim()) {
+      setError('Please enter the manual diagnostic centre name.');
+      return;
+    }
+
     setUploading(true);
     setError(null);
     setSuccessMsg(null);
@@ -130,13 +154,22 @@ export const DiagnosticRecordsPage: React.FC = () => {
       fd.append('file', reportFile);
       fd.append('title', reportTitle.trim());
       if (reportRefNumber.trim()) fd.append('report_reference_number', reportRefNumber.trim());
-      if (reportCentre.trim()) fd.append('diagnostic_centre', reportCentre.trim());
+      if (reportCentreSelect && reportCentreSelect !== OTHER_OPTION_VALUE) {
+        fd.append('diagnostic_centre_id', reportCentreSelect);
+      } else if (reportCentre.trim()) {
+        const combined = reportCentreLocation.trim()
+          ? `${reportCentre.trim()} (${reportCentreLocation.trim()})`
+          : reportCentre.trim();
+        fd.append('diagnostic_centre', combined);
+      }
       if (reportDate) fd.append('report_date', reportDate);
 
       const createdReport = await clinicApi.uploadReport(selectedPatientId, fd);
       setReportTitle('');
       setReportRefNumber('');
+      setReportCentreSelect('');
       setReportCentre('');
+      setReportCentreLocation('');
       setReportDate('');
       setReportFile(null);
       if (createdReport.duplicate_warning) {
@@ -163,10 +196,22 @@ export const DiagnosticRecordsPage: React.FC = () => {
       return;
     }
 
+    if (testCentreSelect === OTHER_OPTION_VALUE && !testCentreManual.trim()) {
+      setError('Please enter the manual diagnostic centre name for these test results.');
+      return;
+    }
+
     setSavingTests(true);
     setError(null);
     setSuccessMsg(null);
     try {
+      const resolvedManualCentre =
+        testCentreSelect === OTHER_OPTION_VALUE && testCentreManual.trim()
+          ? testCentreLocation.trim()
+            ? `${testCentreManual.trim()} (${testCentreLocation.trim()})`
+            : testCentreManual.trim()
+          : undefined;
+
       await clinicApi.addDiagnosticTests(
         selectedPatientId,
         validRows.map((r) => ({
@@ -177,12 +222,19 @@ export const DiagnosticRecordsPage: React.FC = () => {
           unit: r.unit?.trim() || undefined,
           reference_range: r.reference_range?.trim() || undefined,
           test_date: r.test_date || undefined,
-          diagnostic_centre: r.diagnostic_centre?.trim() || undefined,
+          diagnostic_centre_id:
+            testCentreSelect && testCentreSelect !== OTHER_OPTION_VALUE
+              ? testCentreSelect
+              : undefined,
+          diagnostic_centre: resolvedManualCentre,
           notes: r.notes?.trim() || undefined,
           report_id: linkedReportId || undefined,
         }))
       );
       setTestRows([EMPTY_TEST_ROW()]);
+      setTestCentreSelect('');
+      setTestCentreManual('');
+      setTestCentreLocation('');
       setLinkedReportId('');
       setSuccessMsg('Diagnostic test results standardized and saved.');
       await loadDiagnostics();
@@ -229,6 +281,15 @@ export const DiagnosticRecordsPage: React.FC = () => {
   };
 
   const selectedPatient = patients.find((p) => p.id === selectedPatientId);
+  const filteredCentres = centreDistrictFilter
+    ? centres.filter((c) => c.district.toLowerCase() === centreDistrictFilter.toLowerCase())
+    : centres;
+  const centreOptions = filteredCentres.map((c) => ({
+    value: c.id,
+    label: c.name,
+    sublabel: `${c.centre_type} • ${c.district}${c.mandal ? `, ${c.mandal}` : ''}`,
+    searchText: `${c.location ?? ''} ${c.centre_code}`,
+  }));
 
   return (
     <div className="space-y-6">
@@ -325,20 +386,58 @@ export const DiagnosticRecordsPage: React.FC = () => {
                 onChange={(e) => setReportRefNumber(e.target.value)}
                 placeholder="e.g. LAB-2026-4412"
               />
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Input
-                  label="Diagnostic Centre"
-                  value={reportCentre}
-                  onChange={(e) => setReportCentre(e.target.value)}
-                  placeholder="e.g. District Lab"
-                />
-                <Input
-                  label="Report Date"
-                  type="date"
-                  value={reportDate}
-                  onChange={(e) => setReportDate(e.target.value)}
-                />
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-600">
+                  Filter Centres by District (Optional)
+                </label>
+                <select
+                  value={centreDistrictFilter}
+                  onChange={(e) => setCentreDistrictFilter(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700"
+                >
+                  <option value="">All Andhra Pradesh Districts ({centres.length} centres)</option>
+                  {AP_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
               </div>
+
+              <SearchableSelect
+                label="Diagnostic Centre"
+                placeholder="Search AP diagnostic centre..."
+                options={centreOptions}
+                value={reportCentreSelect}
+                onChange={setReportCentreSelect}
+                includeOtherOption
+                isLoading={loadingCentres}
+              />
+
+              {reportCentreSelect === OTHER_OPTION_VALUE && (
+                <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
+                  <Input
+                    label="Centre Name *"
+                    required
+                    value={reportCentre}
+                    onChange={(e) => setReportCentre(e.target.value)}
+                    placeholder="e.g. Sri Sai Diagnostics"
+                  />
+                  <Input
+                    label="Location / District"
+                    value={reportCentreLocation}
+                    onChange={(e) => setReportCentreLocation(e.target.value)}
+                    placeholder="e.g. Anakapalli"
+                  />
+                </div>
+              )}
+
+              <Input
+                label="Report Date"
+                type="date"
+                value={reportDate}
+                onChange={(e) => setReportDate(e.target.value)}
+              />
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-slate-700">
                   Report File *
@@ -381,6 +480,34 @@ export const DiagnosticRecordsPage: React.FC = () => {
               <p className="text-xs text-slate-500">
                 Common abbreviations (e.g. CBC, Hb, FBS, RBS, BP) are automatically mapped to standardized names while preserving your original entry.
               </p>
+
+              <SearchableSelect
+                label="Diagnostic Centre (Optional)"
+                placeholder="Search AP diagnostic centre..."
+                options={centreOptions}
+                value={testCentreSelect}
+                onChange={setTestCentreSelect}
+                includeOtherOption
+                isLoading={loadingCentres}
+              />
+
+              {testCentreSelect === OTHER_OPTION_VALUE && (
+                <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
+                  <Input
+                    label="Centre Name *"
+                    required
+                    value={testCentreManual}
+                    onChange={(e) => setTestCentreManual(e.target.value)}
+                    placeholder="e.g. Local Lab"
+                  />
+                  <Input
+                    label="Location / District"
+                    value={testCentreLocation}
+                    onChange={(e) => setTestCentreLocation(e.target.value)}
+                    placeholder="e.g. Guntur"
+                  />
+                </div>
+              )}
 
               {diagnostics.reports.length > 0 && (
                 <div>
@@ -647,6 +774,9 @@ export const DiagnosticRecordsPage: React.FC = () => {
                         </div>
                         <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-500">
                           <span>Original: {test.raw_test_name}</span>
+                          {test.diagnostic_centre && (
+                            <span>Centre: {test.diagnostic_centre}</span>
+                          )}
                           {test.reference_range && (
                             <span>Ref: {test.reference_range}</span>
                           )}

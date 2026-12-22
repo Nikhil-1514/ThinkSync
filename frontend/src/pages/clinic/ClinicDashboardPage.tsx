@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import { clinicApi } from '../../api/clinic';
+import { directoryApi } from '../../api/directory';
 import { extractApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import type { ClinicDashboardData } from '../../types/clinic';
@@ -27,6 +28,11 @@ export const ClinicDashboardPage: React.FC = () => {
   const navigate = useNavigate();
 
   const [data, setData] = useState<ClinicDashboardData | null>(null);
+  const [dirSummary, setDirSummary] = useState<{
+    hospitals: number;
+    centres: number;
+    districts: string[];
+  }>({ hospitals: 0, centres: 0, districts: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,8 +41,18 @@ export const ClinicDashboardPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const res = await clinicApi.getDashboard();
+        const [res, hosps, centres] = await Promise.all([
+          clinicApi.getDashboard(),
+          directoryApi.listHospitals(),
+          directoryApi.listDiagnosticCentres(),
+        ]);
         setData(res);
+        const districtSet = new Set(hosps.map((h) => h.district));
+        setDirSummary({
+          hospitals: hosps.length,
+          centres: centres.length,
+          districts: Array.from(districtSet).sort(),
+        });
       } catch (err) {
         setError(extractApiError(err, 'Failed to load clinic dashboard'));
       } finally {
@@ -239,29 +255,106 @@ export const ClinicDashboardPage: React.FC = () => {
               )}
             </div>
           </div>
-          {/* Recent Clinic Activity */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900">Recent Clinic Activity</h2>
-            {data.recent_activity.length === 0 ? (
-              <p className="mt-3 text-sm text-slate-500">No recent activity recorded yet.</p>
-            ) : (
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {data.recent_activity.map((act) => (
-                  <div
-                    key={act.id}
-                    className="rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2.5 text-xs"
+          {/* Andhra Pradesh Healthcare Directory Summary */}
+          <div className="rounded-2xl border border-teal-200 bg-teal-50/40 p-6 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Andhra Pradesh Healthcare Directory
+                </h2>
+                <p className="text-xs text-slate-600">
+                  {dirSummary.hospitals} registered hospitals • {dirSummary.centres} diagnostic centres across {dirSummary.districts.length} districts
+                </p>
+              </div>
+              <Link
+                to="/clinic/directory"
+                className="rounded-lg bg-teal-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-700"
+              >
+                Browse Full Directory
+              </Link>
+            </div>
+            {dirSummary.districts.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {dirSummary.districts.slice(0, 12).map((dist) => (
+                  <Link
+                    key={dist}
+                    to="/clinic/directory"
+                    className="rounded-md border border-teal-200 bg-white px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-50"
                   >
-                    <p className="font-semibold text-slate-800">
-                      {act.action.replace(/_/g, ' ')}
-                    </p>
-                    <p className="mt-0.5 text-slate-500">
-                      {act.actor_name ?? 'System'} •{' '}
-                      {new Date(act.created_at).toLocaleString()}
-                    </p>
-                  </div>
+                    {dist}
+                  </Link>
                 ))}
               </div>
             )}
+          </div>
+
+          {/* Recent Diagnostic Records & Clinic Activity */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold text-slate-900">
+                  Recent Diagnostic Records
+                </h2>
+                <Link
+                  to="/clinic/diagnostics"
+                  className="text-xs font-semibold text-teal-700 hover:underline"
+                >
+                  Open Diagnostics
+                </Link>
+              </div>
+              {data.recent_diagnostic_tests.length === 0 ? (
+                <p className="mt-3 text-sm text-slate-500">
+                  No diagnostic test results recorded yet.
+                </p>
+              ) : (
+                <div className="mt-4 divide-y divide-slate-100">
+                  {data.recent_diagnostic_tests.map((t) => (
+                    <div
+                      key={t.id}
+                      onClick={() => navigate(`/clinic/patients/${t.patient_id}/records`)}
+                      className="flex cursor-pointer items-center justify-between gap-3 py-2.5 px-2 rounded-lg hover:bg-slate-50 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900">
+                          {t.standardized_name}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">
+                          {t.diagnostic_centre ?? 'Clinic Entry'}
+                          {t.test_date ? ` • ${t.test_date}` : ''}
+                        </p>
+                      </div>
+                      <span className="font-semibold text-teal-700 shrink-0">
+                        {t.result_value} {t.unit ?? ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+              <h2 className="text-base font-bold text-slate-900">Recent Clinic Activity</h2>
+              {data.recent_activity.length === 0 ? (
+                <p className="mt-3 text-sm text-slate-500">No recent activity recorded yet.</p>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  {data.recent_activity.slice(0, 5).map((act) => (
+                    <div
+                      key={act.id}
+                      className="rounded-xl border border-slate-100 bg-slate-50/70 px-3.5 py-2 text-xs"
+                    >
+                      <p className="font-semibold text-slate-800">
+                        {act.action.replace(/_/g, ' ')}
+                      </p>
+                      <p className="mt-0.5 text-slate-500">
+                        {act.actor_name ?? 'System'} •{' '}
+                        {new Date(act.created_at).toLocaleString()}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </>
       )}

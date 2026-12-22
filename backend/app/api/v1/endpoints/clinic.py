@@ -37,6 +37,7 @@ from app.models.organization import (
     User,
 )
 from app.models.patient import (
+    DiagnosticCentre,
     DiagnosticReport,
     DiagnosticTest,
     Patient,
@@ -47,7 +48,7 @@ from app.models.referral import (
     Referral,
     ReferralStatusHistory,
 )
-from app.models.support import AuditLog
+from app.models.support import AuditLog, Notification
 from app.schemas.clinic import (
     ClinicDashboardResponse,
     ConsentUpdateRequest,
@@ -137,6 +138,29 @@ def _get_clinic_patient_or_404(
     return patient
 
 
+def _resolve_diagnostic_centre(
+    db: Session,
+    centre_id: Optional[uuid.UUID],
+    manual_name: Optional[str],
+) -> tuple[Optional[uuid.UUID], Optional[str]]:
+    if centre_id is not None:
+        centre = db.scalar(
+            select(DiagnosticCentre).where(
+                DiagnosticCentre.id == centre_id,
+                DiagnosticCentre.is_active.is_(True),
+            )
+        )
+        if centre is None:
+            raise AppError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="DIAGNOSTIC_CENTRE_NOT_FOUND",
+                message="Selected diagnostic centre not found or inactive",
+            )
+        return centre.id, f"{centre.name} – {centre.district}"
+    cleaned = manual_name.strip() if manual_name else None
+    return None, cleaned or None
+
+
 def _to_report_response(
     db: Session,
     report: DiagnosticReport,
@@ -153,6 +177,7 @@ def _to_report_response(
         patient_id=report.patient_id,
         title=report.title,
         report_reference_number=report.report_reference_number,
+        diagnostic_centre_id=report.diagnostic_centre_id,
         diagnostic_centre=report.diagnostic_centre,
         report_date=report.report_date,
         original_filename=report.original_filename,
@@ -380,6 +405,14 @@ def get_clinic_dashboard(
         .limit(5)
     ).all()
 
+    recent_test_rows = db.scalars(
+        select(DiagnosticTest)
+        .join(Patient, DiagnosticTest.patient_id == Patient.id)
+        .where(Patient.organization_id == clinic_org_id)
+        .order_by(DiagnosticTest.created_at.desc())
+        .limit(5)
+    ).all()
+
     audit_rows = db.scalars(
         select(AuditLog)
         .where(AuditLog.organization_id == clinic_org_id)
@@ -416,6 +449,9 @@ def get_clinic_dashboard(
         ],
         recent_referrals=[
             _to_referral_summary(r, p, h) for r, p, h in recent_ref_rows
+        ],
+        recent_diagnostic_tests=[
+            DiagnosticTestResponse.model_validate(t) for t in recent_test_rows
         ],
         recent_activity=recent_activity,
     )
@@ -860,6 +896,9 @@ def add_patient_diagnostic_tests(
                 )
 
         std = standardize_test_name(item.raw_test_name, item.test_category)
+        resolved_centre_id, resolved_centre_name = _resolve_diagnostic_centre(
+            db, item.diagnostic_centre_id, item.diagnostic_centre
+        )
         test_row = DiagnosticTest(
             report_id=item.report_id,
             patient_id=patient_id,
@@ -874,9 +913,8 @@ def add_patient_diagnostic_tests(
             reference_range=item.reference_range.strip()
             if item.reference_range
             else None,
-            diagnostic_centre=item.diagnostic_centre.strip()
-            if item.diagnostic_centre
-            else None,
+            diagnostic_centre_id=resolved_centre_id,
+            diagnostic_centre=resolved_centre_name,
             notes=item.notes.strip() if item.notes else None,
             needs_review=False,
             is_verified=True,
@@ -911,6 +949,7 @@ async def upload_diagnostic_report(
     file: UploadFile = File(...),
     title: str = Form(...),
     report_reference_number: Optional[str] = Form(default=None),
+    diagnostic_centre_id: Optional[uuid.UUID] = Form(default=None),
     diagnostic_centre: Optional[str] = Form(default=None),
     report_date: Optional[date] = Form(default=None),
     ctx: AuthContext = Depends(CLINIC_ACCESS),
@@ -969,6 +1008,9 @@ async def upload_diagnostic_report(
     target_path = org_dir / safe_name
     target_path.write_bytes(content)
 
+    resolved_centre_id, resolved_centre_name = _resolve_diagnostic_centre(
+        db, diagnostic_centre_id, diagnostic_centre
+    )
     storage_key = f"{clinic_org_id}/{safe_name}"
     report = DiagnosticReport(
         patient_id=patient_id,
@@ -978,7 +1020,8 @@ async def upload_diagnostic_report(
         report_reference_number=report_reference_number.strip()
         if report_reference_number
         else None,
-        diagnostic_centre=diagnostic_centre.strip() if diagnostic_centre else None,
+        diagnostic_centre_id=resolved_centre_id,
+        diagnostic_centre=resolved_centre_name,
         report_date=report_date,
         original_filename=Path(file.filename).name[:255],
         storage_key=storage_key,
@@ -1136,7 +1179,10 @@ def list_registered_hospitals(
         HospitalDirectoryItem(
             id=h.id,
             name=h.name,
+            facility_type=h.facility_type,
             district=h.district,
+            mandal=h.mandal,
+            town=h.town,
             state=h.state,
             phone=h.phone,
             address=h.address,
@@ -1334,6 +1380,18 @@ def create_referral(
             "status": initial_status.value,
         },
     )
+    if not payload.is_draft:
+        db.add(
+            Notification(
+                user_id=ctx.user.id,
+                organization_id=hospital.id,
+                title=f"New Incoming Referral ({referral.referral_code})",
+                message=f"Referral for {patient.full_name} ({referral.requested_department_name}).",
+                category="new_referral",
+                related_entity_type="referral",
+                related_entity_id=str(referral.id),
+            )
+        )
     db.commit()
     return get_clinic_referral_detail(referral.id, ctx=ctx, db=db)
 
@@ -1447,6 +1505,17 @@ def update_draft_referral(
             actor_user_id=ctx.user.id,
             organization_id=clinic_org_id,
             details={"referral_code": referral.referral_code},
+        )
+        db.add(
+            Notification(
+                user_id=ctx.user.id,
+                organization_id=referral.receiving_hospital_id,
+                title=f"New Incoming Referral ({referral.referral_code})",
+                message=f"Referral submitted for {referral.requested_department_name}.",
+                category="new_referral",
+                related_entity_type="referral",
+                related_entity_id=str(referral.id),
+            )
         )
     else:
         log_audit_event(
@@ -1668,6 +1737,17 @@ def respond_to_more_info_request(
         entity_id=str(referral.id),
         actor_user_id=ctx.user.id,
         organization_id=clinic_org_id,
+    )
+    db.add(
+        Notification(
+            user_id=ctx.user.id,
+            organization_id=referral.receiving_hospital_id,
+            title=f"Clinic Responded ({referral.referral_code})",
+            message=f"Clinic submitted additional information for {referral.referral_code}.",
+            category="clinic_response",
+            related_entity_type="referral",
+            related_entity_id=str(referral.id),
+        )
     )
     db.commit()
     return get_clinic_referral_detail(referral.id, ctx=ctx, db=db)

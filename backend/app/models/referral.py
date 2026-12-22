@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime, time
 from typing import Any, Optional
 
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -13,12 +14,19 @@ from sqlalchemy import (
     JSON,
     String,
     Text,
+    Time,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.enums import ContactStatus, ReferralStatus, ReferralUrgency
+from app.models.enums import (
+    AppointmentStatus,
+    AshaAssignmentStatus,
+    ContactStatus,
+    ReferralStatus,
+    ReferralUrgency,
+)
 
 
 class Referral(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -145,6 +153,7 @@ class AshaAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "asha_assignments"
     __table_args__ = (
         Index("ix_asha_assignments_worker_active", "asha_user_id", "is_active"),
+        Index("ix_asha_assignments_hospital_status", "hospital_id", "assignment_status"),
     )
 
     referral_id: Mapped[uuid.UUID] = mapped_column(
@@ -153,18 +162,58 @@ class AshaAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
-    asha_user_id: Mapped[uuid.UUID] = mapped_column(
+    patient_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("patients.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    hospital_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    asha_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
-    assigned_by_user_id: Mapped[uuid.UUID] = mapped_column(
+    assigned_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
-    assigned_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
+    assigned_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    requested_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    requested_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    assistance_categories: Mapped[Optional[list[str]]] = mapped_column(
+        JSON, nullable=True
+    )
+    assistance_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    priority: Mapped[Optional[str]] = mapped_column(
+        String(30), default="routine", nullable=True
+    )
+    service_district: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    service_mandal: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    service_village: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    assignment_status: Mapped[AshaAssignmentStatus] = mapped_column(
+        Enum(
+            AshaAssignmentStatus,
+            name="asha_assignment_status_enum",
+            native_enum=False,
+        ),
+        default=AshaAssignmentStatus.ASSIGNED,
+        nullable=False,
+        index=True,
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     contact_status: Mapped[ContactStatus] = mapped_column(
@@ -173,6 +222,16 @@ class AshaAssignment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reassignment_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    cancellation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancelled_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
 
     referral: Mapped["Referral"] = relationship(back_populates="asha_assignments")
 
@@ -210,3 +269,59 @@ class Followup(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     referral: Mapped["Referral"] = relationship(back_populates="followups")
+
+
+class Appointment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "appointments"
+    __table_args__ = (
+        Index(
+            "ix_appointments_hospital_slot",
+            "hospital_id",
+            "department_id",
+            "appointment_date",
+            "appointment_time",
+        ),
+    )
+
+    referral_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("referrals.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    patient_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("patients.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    hospital_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    department_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    appointment_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    appointment_time: Mapped[time] = mapped_column(Time, nullable=False)
+    instructions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    assigned_doctor_name: Mapped[Optional[str]] = mapped_column(
+        String(200), nullable=True
+    )
+    status: Mapped[AppointmentStatus] = mapped_column(
+        Enum(AppointmentStatus, name="appointment_status_enum", native_enum=False),
+        default=AppointmentStatus.SCHEDULED,
+        nullable=False,
+        index=True,
+    )
+    cancellation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )

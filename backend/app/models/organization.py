@@ -36,7 +36,10 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     district: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    mandal: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
+    town: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     state: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    facility_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     working_hours: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -106,6 +109,8 @@ class ServiceArea(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
     district: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    mandal: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
+    village: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     block_or_ward: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     pincode: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     organization_id: Mapped[Optional[uuid.UUID]] = mapped_column(
@@ -179,3 +184,31 @@ class Department(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     hospital: Mapped["Organization"] = relationship(back_populates="departments")
+
+
+class HospitalDoctor(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "hospital_doctors"
+    __table_args__ = (
+        UniqueConstraint(
+            "hospital_id", "department_id", "full_name", name="uq_hospital_dept_doctor"
+        ),
+    )
+
+    hospital_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    specialization: Mapped[str] = mapped_column(String(150), nullable=False)
+    district: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    is_available: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

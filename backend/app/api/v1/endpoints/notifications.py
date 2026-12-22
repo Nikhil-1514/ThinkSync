@@ -17,10 +17,7 @@ router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
 def _user_scope_filter(ctx: AuthContext):
     if ctx.organization_id is not None:
-        return or_(
-            Notification.user_id == ctx.user.id,
-            Notification.organization_id == ctx.organization_id,
-        )
+        return Notification.organization_id == ctx.organization_id
     return Notification.user_id == ctx.user.id
 
 

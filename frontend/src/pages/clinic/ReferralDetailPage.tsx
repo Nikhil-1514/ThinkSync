@@ -359,6 +359,7 @@ export const ReferralDetailPage: React.FC = () => {
                       </p>
                       <p className="text-xs text-slate-500">
                         Original: {t.raw_test_name}
+                        {t.diagnostic_centre ? ` • ${t.diagnostic_centre}` : ''}
                         {t.test_date ? ` • ${t.test_date}` : ''}
                       </p>
                     </div>

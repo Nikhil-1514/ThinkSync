@@ -79,6 +79,7 @@ class PatientActivityItem(BaseModel):
     id: uuid.UUID
     action: str
     entity_type: str
+    entity_id: Optional[str] = None
     actor_name: Optional[str] = None
     details: Optional[dict[str, Any]] = None
     created_at: datetime
@@ -123,6 +124,7 @@ class DiagnosticReportResponse(BaseModel):
     patient_id: uuid.UUID
     title: str
     report_reference_number: Optional[str] = None
+    diagnostic_centre_id: Optional[uuid.UUID] = None
     diagnostic_centre: Optional[str] = None
     report_date: Optional[date] = None
     original_filename: str
@@ -148,6 +150,7 @@ class DiagnosticTestCreate(BaseModel):
     unit: Optional[str] = Field(default=None, max_length=60)
     reference_range: Optional[str] = Field(default=None, max_length=120)
     test_date: Optional[date] = None
+    diagnostic_centre_id: Optional[uuid.UUID] = None
     diagnostic_centre: Optional[str] = Field(default=None, max_length=200)
     notes: Optional[str] = None
     report_id: Optional[uuid.UUID] = None
@@ -171,6 +174,7 @@ class DiagnosticTestResponse(BaseModel):
     unit: Optional[str] = None
     reference_range: Optional[str] = None
     test_date: Optional[date] = None
+    diagnostic_centre_id: Optional[uuid.UUID] = None
     diagnostic_centre: Optional[str] = None
     notes: Optional[str] = None
     created_at: datetime
@@ -193,7 +197,10 @@ class PatientDiagnosticsResponse(BaseModel):
 class HospitalDirectoryItem(BaseModel):
     id: uuid.UUID
     name: str
+    facility_type: Optional[str] = None
     district: str
+    mandal: Optional[str] = None
+    town: Optional[str] = None
     state: Optional[str] = None
     phone: Optional[str] = None
     address: Optional[str] = None
@@ -289,4 +296,5 @@ class ClinicDashboardResponse(BaseModel):
     avg_processing_hours: Optional[float] = None
     recent_patients: List[PatientResponse]
     recent_referrals: List[ReferralSummaryResponse]
+    recent_diagnostic_tests: List[DiagnosticTestResponse] = []
     recent_activity: List[PatientActivityItem] = []

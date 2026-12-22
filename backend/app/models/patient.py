@@ -118,6 +118,22 @@ class PatientConsent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     patient: Mapped["Patient"] = relationship(back_populates="consents")
 
 
+class DiagnosticCentre(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "diagnostic_centres"
+
+    centre_code: Mapped[str] = mapped_column(
+        String(80), unique=True, nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    centre_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    district: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    mandal: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
+    location: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_demo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
 class DiagnosticReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "diagnostic_reports"
 
@@ -141,6 +157,12 @@ class DiagnosticReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     report_reference_number: Mapped[Optional[str]] = mapped_column(
         String(120), nullable=True
+    )
+    diagnostic_centre_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("diagnostic_centres.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     diagnostic_centre: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     report_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
@@ -211,6 +233,12 @@ class DiagnosticTest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     specimen_type: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     testing_methodology: Mapped[Optional[str]] = mapped_column(
         String(150), nullable=True
+    )
+    diagnostic_centre_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("diagnostic_centres.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
     diagnostic_centre: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     confidence_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

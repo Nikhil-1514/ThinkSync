@@ -9,9 +9,15 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { clinicApi } from '../../api/clinic';
+import {
+  directoryApi,
+  type DirectoryDepartmentItem,
+  type DirectoryDoctorItem,
+  type DirectoryHospitalItem,
+} from '../../api/directory';
 import { extractApiError } from '../../api/client';
+import { AP_DISTRICTS } from '../../constants/apLocations';
 import type {
-  HospitalDirectoryItem,
   Patient,
   PatientDetail,
   PatientDiagnostics,
@@ -21,15 +27,20 @@ import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { LoadingState } from '../../components/ui/LoadingState';
 import { Modal } from '../../components/ui/Modal';
+import { SearchableSelect } from '../../components/ui/SearchableSelect';
 
 export const ReferralNewPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialPatientId = searchParams.get('patientId') ?? '';
+  const initialHospitalId = searchParams.get('hospitalId') ?? '';
   const draftId = searchParams.get('draftId') ?? '';
 
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [hospitals, setHospitals] = useState<HospitalDirectoryItem[]>([]);
+  const [hospitals, setHospitals] = useState<DirectoryHospitalItem[]>([]);
+  const [hospitalDistrictFilter, setHospitalDistrictFilter] = useState('');
+  const [departments, setDepartments] = useState<DirectoryDepartmentItem[]>([]);
+  const [loadingDepts, setLoadingDepts] = useState(false);
   const [loadingInit, setLoadingInit] = useState(true);
 
   const [patientId, setPatientId] = useState(initialPatientId);
@@ -43,6 +54,8 @@ export const ReferralNewPage: React.FC = () => {
   const [hospitalId, setHospitalId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [departmentName, setDepartmentName] = useState('');
+  const [doctors, setDoctors] = useState<DirectoryDoctorItem[]>([]);
+  const [selectedDoctorName, setSelectedDoctorName] = useState('');
   const [urgency, setUrgency] = useState<ReferralUrgency>('routine');
   const [reason, setReason] = useState('');
   const [clinicalNotes, setClinicalNotes] = useState('');
@@ -59,7 +72,7 @@ export const ReferralNewPage: React.FC = () => {
       try {
         const [patRes, hospRes] = await Promise.all([
           clinicApi.listPatients({ page_size: 100 }),
-          clinicApi.listHospitals(),
+          directoryApi.listHospitals(),
         ]);
         setPatients(patRes.items);
         setHospitals(hospRes);
@@ -79,12 +92,10 @@ export const ReferralNewPage: React.FC = () => {
           if (!initialPatientId && patRes.items.length > 0) {
             setPatientId(patRes.items[0].id);
           }
-          if (hospRes.length > 0) {
+          if (initialHospitalId) {
+            setHospitalId(initialHospitalId);
+          } else if (hospRes.length > 0) {
             setHospitalId(hospRes[0].id);
-            if (hospRes[0].departments.length > 0) {
-              setDepartmentId(hospRes[0].departments[0].id);
-              setDepartmentName(hospRes[0].departments[0].name);
-            }
           }
         }
       } catch (err) {
@@ -94,7 +105,7 @@ export const ReferralNewPage: React.FC = () => {
       }
     };
     void init();
-  }, [initialPatientId, draftId]);
+  }, [initialPatientId, initialHospitalId, draftId]);
 
   useEffect(() => {
     if (!patientId) return;
@@ -117,19 +128,70 @@ export const ReferralNewPage: React.FC = () => {
     void loadPatientContext();
   }, [patientId, draftId]);
 
+  useEffect(() => {
+    if (!hospitalId) {
+      setDepartments([]);
+      setDoctors([]);
+      setDepartmentId('');
+      setDepartmentName('');
+      setSelectedDoctorName('');
+      return;
+    }
+    const loadDepts = async () => {
+      setLoadingDepts(true);
+      try {
+        const depts = await directoryApi.listDepartments(hospitalId);
+        setDepartments(depts);
+        if (depts.length > 0) {
+          setDepartmentId(depts[0].id);
+          setDepartmentName(depts[0].name);
+        } else {
+          setDepartmentId('');
+          setDepartmentName('');
+        }
+        setSelectedDoctorName('');
+      } catch {
+        setDepartments([]);
+      } finally {
+        setLoadingDepts(false);
+      }
+    };
+    void loadDepts();
+  }, [hospitalId]);
+
+  useEffect(() => {
+    if (!hospitalId) {
+      setDoctors([]);
+      return;
+    }
+    const loadDoctors = async () => {
+      try {
+        const docs = await directoryApi.listDoctors({
+          hospital_id: hospitalId,
+          department_id: departmentId || undefined,
+        });
+        setDoctors(docs);
+        setSelectedDoctorName('');
+      } catch {
+        setDoctors([]);
+      }
+    };
+    void loadDoctors();
+  }, [hospitalId, departmentId]);
+
   const selectedHospital = hospitals.find((h) => h.id === hospitalId);
   const selectedPatient = patients.find((p) => p.id === patientId);
+  const filteredHospitals = hospitalDistrictFilter
+    ? hospitals.filter(
+        (h) => h.district.toLowerCase() === hospitalDistrictFilter.toLowerCase()
+      )
+    : hospitals;
 
   const handleHospitalChange = (newHospitalId: string) => {
     setHospitalId(newHospitalId);
-    const hosp = hospitals.find((h) => h.id === newHospitalId);
-    if (hosp && hosp.departments.length > 0) {
-      setDepartmentId(hosp.departments[0].id);
-      setDepartmentName(hosp.departments[0].name);
-    } else {
-      setDepartmentId('');
-      setDepartmentName('');
-    }
+    setDepartmentId('');
+    setDepartmentName('');
+    setSelectedDoctorName('');
   };
 
   const toggleSelection = (
@@ -223,6 +285,13 @@ export const ReferralNewPage: React.FC = () => {
   const handleFinalSubmit = async () => {
     setSubmitting(true);
     setError(null);
+    const combinedNotes =
+      [
+        selectedDoctorName ? `Preferred Doctor: ${selectedDoctorName}` : '',
+        clinicalNotes.trim(),
+      ]
+        .filter(Boolean)
+        .join('\n') || undefined;
     try {
       const created = draftId
         ? await clinicApi.updateDraftReferral(draftId, {
@@ -230,7 +299,7 @@ export const ReferralNewPage: React.FC = () => {
             department_id: departmentId || undefined,
             requested_department_name: departmentName.trim(),
             referral_reason: reason.trim(),
-            clinical_notes: clinicalNotes.trim() || undefined,
+            clinical_notes: combinedNotes,
             urgency,
             attached_report_ids: selectedReportIds,
             attached_test_ids: selectedTestIds,
@@ -243,7 +312,7 @@ export const ReferralNewPage: React.FC = () => {
             department_id: departmentId || undefined,
             requested_department_name: departmentName.trim(),
             referral_reason: reason.trim(),
-            clinical_notes: clinicalNotes.trim() || undefined,
+            clinical_notes: combinedNotes,
             urgency,
             attached_report_ids: selectedReportIds,
             attached_test_ids: selectedTestIds,
@@ -322,40 +391,62 @@ export const ReferralNewPage: React.FC = () => {
               </select>
             </div>
 
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-slate-700">
-                Receiving Hospital *
-              </label>
-              <select
-                required
-                value={hospitalId}
-                onChange={(e) => handleHospitalChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
-              >
-                {hospitals.map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {h.name} ({h.district})
-                  </option>
-                ))}
-              </select>
+            <div className="sm:col-span-2 grid gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-700">
+                  Filter by District
+                </label>
+                <select
+                  value={hospitalDistrictFilter}
+                  onChange={(e) => setHospitalDistrictFilter(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700"
+                >
+                  <option value="">All Districts ({hospitals.length})</option>
+                  {AP_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <SearchableSelect
+                  label="Receiving Hospital *"
+                  placeholder="Search hospital by name, district, or mandal..."
+                  options={filteredHospitals.map((h) => ({
+                    value: h.id,
+                    label: h.name,
+                    sublabel: `${h.facility_type ?? 'Hospital'} • ${h.district}${
+                      h.mandal ? `, ${h.mandal}` : ''
+                    }`,
+                    searchText: `${h.town ?? ''} ${h.state ?? ''}`,
+                  }))}
+                  value={hospitalId}
+                  onChange={handleHospitalChange}
+                />
+              </div>
             </div>
 
             <div>
               <label className="mb-1.5 block text-sm font-medium text-slate-700">
                 Requested Department *
               </label>
-              {selectedHospital && selectedHospital.departments.length > 0 ? (
+              {loadingDepts ? (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
+                  Loading departments...
+                </div>
+              ) : departments.length > 0 ? (
                 <select
                   value={departmentId}
                   onChange={(e) => {
                     const id = e.target.value;
                     setDepartmentId(id);
-                    const found = selectedHospital.departments.find((d) => d.id === id);
+                    const found = departments.find((d) => d.id === id);
                     setDepartmentName(found?.name ?? '');
                   }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"
                 >
-                  {selectedHospital.departments.map((d) => (
+                  {departments.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}
                     </option>
@@ -371,6 +462,29 @@ export const ReferralNewPage: React.FC = () => {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm"
                 />
               )}
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-700">
+                Consulting Doctor (Optional)
+              </label>
+              <select
+                value={selectedDoctorName}
+                onChange={(e) => setSelectedDoctorName(e.target.value)}
+                disabled={doctors.length === 0}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm disabled:bg-slate-100"
+              >
+                <option value="">
+                  {doctors.length === 0
+                    ? 'No directory doctors for this department'
+                    : 'Any available specialist'}
+                </option>
+                {doctors.map((doc) => (
+                  <option key={doc.id} value={doc.full_name}>
+                    {doc.full_name} — {doc.specialization}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

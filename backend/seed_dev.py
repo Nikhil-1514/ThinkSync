@@ -576,6 +576,9 @@ def seed_development_data() -> None:
 
         db.commit()
         print("Development demo data seeded successfully (idempotent).")
+        from seed_ap_directory import seed_andhra_pradesh_directory
+
+        seed_andhra_pradesh_directory(db)
     finally:
         db.close()
 

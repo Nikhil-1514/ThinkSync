@@ -1,4 +1,6 @@
 from app.models.enums import (
+    AppointmentStatus,
+    AshaAssignmentStatus,
     ConsentType,
     ContactStatus,
     ExtractionStatus,
@@ -13,18 +15,21 @@ from app.models.enums import (
 from app.models.organization import (
     AshaProfile,
     Department,
+    HospitalDoctor,
     Organization,
     OrganizationMembership,
     ServiceArea,
     User,
 )
 from app.models.patient import (
+    DiagnosticCentre,
     DiagnosticReport,
     DiagnosticTest,
     Patient,
     PatientConsent,
 )
 from app.models.referral import (
+    Appointment,
     AshaAssignment,
     Followup,
     Referral,
@@ -39,6 +44,8 @@ from app.models.support import (
 )
 
 __all__ = [
+    "AppointmentStatus",
+    "AshaAssignmentStatus",
     "OrganizationType",
     "UserRole",
     "Gender",
@@ -55,12 +62,15 @@ __all__ = [
     "ServiceArea",
     "AshaProfile",
     "Department",
+    "HospitalDoctor",
+    "DiagnosticCentre",
     "Patient",
     "PatientConsent",
     "DiagnosticReport",
     "DiagnosticTest",
     "Referral",
     "ReferralStatusHistory",
+    "Appointment",
     "AshaAssignment",
     "Followup",
     "GovernmentScheme",

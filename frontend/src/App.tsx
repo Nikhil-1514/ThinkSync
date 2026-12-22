@@ -1,11 +1,15 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import {
   Activity,
-  Building2,
+  Bell,
+  Calendar,
   ClipboardCheck,
+  FileSearch,
   FileUp,
   HeartHandshake,
+  Inbox,
   LayoutDashboard,
+  MapPinned,
   Truck,
   Users,
 } from 'lucide-react';
@@ -16,6 +20,7 @@ import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { OrganizationPage } from './pages/shared/OrganizationPage';
 import { ProfilePage } from './pages/shared/ProfilePage';
+import { NotificationsPage } from './pages/shared/NotificationsPage';
 import { ClinicDashboardPage } from './pages/clinic/ClinicDashboardPage';
 import { PatientsPage } from './pages/clinic/PatientsPage';
 import { PatientNewPage } from './pages/clinic/PatientNewPage';
@@ -24,24 +29,32 @@ import { DiagnosticRecordsPage } from './pages/clinic/DiagnosticRecordsPage';
 import { ReferralsPage } from './pages/clinic/ReferralsPage';
 import { ReferralNewPage } from './pages/clinic/ReferralNewPage';
 import { ReferralDetailPage } from './pages/clinic/ReferralDetailPage';
-import {
-  AshaDashboardShell,
-  ComingSoonModule,
-  HospitalDashboardShell,
-} from './pages/portals/PortalShells';
+import { ClinicDirectoryPage } from './pages/clinic/ClinicDirectoryPage';
+import { HospitalDashboardPage } from './pages/hospital/HospitalDashboardPage';
+import { HospitalReferralsPage } from './pages/hospital/HospitalReferralsPage';
+import { HospitalReferralDetailPage } from './pages/hospital/HospitalReferralDetailPage';
+import { HospitalAppointmentsPage } from './pages/hospital/HospitalAppointmentsPage';
+import { HospitalAshaPage } from './pages/hospital/HospitalAshaPage';
+import { HospitalPatientRecordsPage } from './pages/hospital/HospitalPatientRecordsPage';
+import { AshaDashboardShell, ComingSoonModule } from './pages/portals/PortalShells';
 
 const CLINIC_NAV: NavItem[] = [
   { to: '/clinic/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/clinic/patients', label: 'Patients', icon: Users },
   { to: '/clinic/diagnostics', label: 'Diagnostic Records', icon: FileUp },
   { to: '/clinic/referrals', label: 'Referrals', icon: Activity },
+  { to: '/clinic/directory', label: 'AP Directory', icon: MapPinned },
+  { to: '/clinic/notifications', label: 'Notifications', icon: Bell },
 ];
 
 const HOSPITAL_NAV: NavItem[] = [
   { to: '/hospital/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/hospital/inbox', label: 'Referral Inbox', icon: ClipboardCheck, badge: 'Soon' },
-  { to: '/hospital/asha', label: 'ASHA Allocation', icon: Users, badge: 'Soon' },
-  { to: '/hospital/departments', label: 'Departments', icon: Building2, badge: 'Soon' },
+  { to: '/hospital/inbox', label: 'Referral Inbox', icon: Inbox },
+  { to: '/hospital/referrals', label: 'All Referrals', icon: ClipboardCheck },
+  { to: '/hospital/appointments', label: 'Appointments', icon: Calendar },
+  { to: '/hospital/asha', label: 'ASHA Workers', icon: Users },
+  { to: '/hospital/patient-records', label: 'Patient Records', icon: FileSearch },
+  { to: '/hospital/notifications', label: 'Notifications', icon: Bell },
 ];
 
 const ASHA_NAV: NavItem[] = [
@@ -59,7 +72,7 @@ export function App() {
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
 
-          {/* Clinic Portal (Phase 2 Implemented) */}
+          {/* Clinic Portal (Phase 2 & 2.5 Implemented) */}
           <Route element={<ProtectedRoute allowedOrgTypes={['clinic']} />}>
             <Route path="/clinic" element={<PortalLayout navItems={CLINIC_NAV} />}>
               <Route index element={<Navigate to="dashboard" replace />} />
@@ -75,46 +88,37 @@ export function App() {
               <Route path="referrals" element={<ReferralsPage />} />
               <Route path="referrals/new" element={<ReferralNewPage />} />
               <Route path="referrals/:referralId" element={<ReferralDetailPage />} />
+              <Route path="directory" element={<ClinicDirectoryPage />} />
+              <Route path="notifications" element={<NotificationsPage />} />
               <Route path="organization" element={<OrganizationPage />} />
               <Route path="profile" element={<ProfilePage />} />
             </Route>
           </Route>
 
-          {/* Hospital Portal (Phase 3) */}
+          {/* Hospital Portal (Phase 3 Implemented) */}
           <Route element={<ProtectedRoute allowedOrgTypes={['hospital']} />}>
             <Route path="/hospital" element={<PortalLayout navItems={HOSPITAL_NAV} />}>
               <Route index element={<Navigate to="dashboard" replace />} />
-              <Route path="dashboard" element={<HospitalDashboardShell />} />
+              <Route path="dashboard" element={<HospitalDashboardPage />} />
               <Route
                 path="inbox"
-                element={
-                  <ComingSoonModule
-                    title="Hospital Referral Inbox"
-                    phase="Phase 3"
-                    description="Incoming referral triage, clinical review, and approve/reject/more-info actions will be implemented here."
-                  />
-                }
+                element={<HospitalReferralsPage inboxOnly />}
               />
               <Route
-                path="asha"
-                element={
-                  <ComingSoonModule
-                    title="ASHA Worker Allocation"
-                    phase="Phase 4"
-                    description="Automated ASHA recommendations and manual worker assignment will be implemented here."
-                  />
-                }
+                path="referrals"
+                element={<HospitalReferralsPage />}
               />
               <Route
-                path="departments"
-                element={
-                  <ComingSoonModule
-                    title="Hospital Departments"
-                    phase="Phase 3"
-                    description="Department and specialty management for hospital administrators will be implemented here."
-                  />
-                }
+                path="referrals/:referralId"
+                element={<HospitalReferralDetailPage />}
               />
+              <Route path="appointments" element={<HospitalAppointmentsPage />} />
+              <Route path="asha" element={<HospitalAshaPage />} />
+              <Route
+                path="patient-records"
+                element={<HospitalPatientRecordsPage />}
+              />
+              <Route path="notifications" element={<NotificationsPage />} />
               <Route path="organization" element={<OrganizationPage />} />
               <Route path="profile" element={<ProfilePage />} />
             </Route>

@@ -55,6 +55,9 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
 
   useEffect(() => {
     void loadNotifications();
+    const handler = () => void loadNotifications();
+    window.addEventListener('medibridge:notifications-updated', handler);
+    return () => window.removeEventListener('medibridge:notifications-updated', handler);
   }, [loadNotifications]);
 
   const handleMarkRead = async (n: NotificationItem) => {
@@ -67,12 +70,12 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
       }
     }
     setNotifOpen(false);
-    if (
-      n.related_entity_type === 'referral' &&
-      n.related_entity_id &&
-      membership?.organization_type === 'clinic'
-    ) {
-      navigate(`/clinic/referrals/${n.related_entity_id}`);
+    if (n.related_entity_type === 'referral' && n.related_entity_id) {
+      if (membership?.organization_type === 'clinic') {
+        navigate(`/clinic/referrals/${n.related_entity_id}`);
+      } else if (membership?.organization_type === 'hospital') {
+        navigate(`/hospital/referrals/${n.related_entity_id}`);
+      }
     }
   };
 

@@ -3,6 +3,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { clinicApi } from '../../api/clinic';
 import { extractApiError } from '../../api/client';
+import {
+  AP_DISTRICTS,
+  AP_MANDALS_BY_DISTRICT,
+} from '../../constants/apLocations';
 import type { Gender } from '../../types/clinic';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -20,8 +24,9 @@ export const PatientNewPage: React.FC = () => {
   const [alternatePhone, setAlternatePhone] = useState('');
   const [address, setAddress] = useState('');
   const [village, setVillage] = useState('');
-  const [district, setDistrict] = useState('');
-  const [stateName, setStateName] = useState('');
+  const [mandal, setMandal] = useState('');
+  const [district, setDistrict] = useState('Visakhapatnam');
+  const [stateName, setStateName] = useState('Andhra Pradesh');
   const [pincode, setPincode] = useState('');
   const [emergencyContactName, setEmergencyContactName] = useState('');
   const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
@@ -53,7 +58,10 @@ export const PatientNewPage: React.FC = () => {
         gender,
         phone: phone.trim(),
         alternate_phone: alternatePhone.trim() || undefined,
-        address: address.trim() || undefined,
+        address:
+          [address.trim(), mandal.trim() ? `Mandal: ${mandal.trim()}` : '']
+            .filter(Boolean)
+            .join(', ') || undefined,
         village: village.trim() || undefined,
         district: district.trim(),
         state: stateName.trim() || undefined,
@@ -185,33 +193,74 @@ export const PatientNewPage: React.FC = () => {
             />
           </div>
           <Input
-            id="village"
-            label="Village / Ward"
-            value={village}
-            onChange={(e) => setVillage(e.target.value)}
-            placeholder="e.g. Rampur"
-          />
-          <Input
-            id="district"
-            label="District *"
-            required
-            value={district}
-            onChange={(e) => setDistrict(e.target.value)}
-            placeholder="e.g. Varanasi"
-          />
-          <Input
             id="state"
             label="State"
             value={stateName}
             onChange={(e) => setStateName(e.target.value)}
-            placeholder="e.g. Uttar Pradesh"
+            placeholder="Andhra Pradesh"
+          />
+          <div>
+            <label htmlFor="district" className="mb-1.5 block text-sm font-medium text-slate-700">
+              District *
+            </label>
+            <select
+              id="district"
+              required
+              value={district}
+              onChange={(e) => {
+                setDistrict(e.target.value);
+                setMandal('');
+              }}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+            >
+              <option value="">Select District</option>
+              {AP_DISTRICTS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="mandal" className="mb-1.5 block text-sm font-medium text-slate-700">
+              Mandal
+            </label>
+            {AP_MANDALS_BY_DISTRICT[district] ? (
+              <select
+                id="mandal"
+                value={mandal}
+                onChange={(e) => setMandal(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              >
+                <option value="">Select Mandal (Optional)</option>
+                {AP_MANDALS_BY_DISTRICT[district].map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id="mandal"
+                value={mandal}
+                onChange={(e) => setMandal(e.target.value)}
+                placeholder="Enter mandal"
+              />
+            )}
+          </div>
+          <Input
+            id="village"
+            label="Village / Town"
+            value={village}
+            onChange={(e) => setVillage(e.target.value)}
+            placeholder="e.g. Maharanipeta"
           />
           <Input
             id="pincode"
             label="PIN Code"
             value={pincode}
             onChange={(e) => setPincode(e.target.value)}
-            placeholder="e.g. 221001"
+            placeholder="e.g. 530002"
           />
         </div>
 

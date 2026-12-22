@@ -58,6 +58,7 @@ export interface PatientActivityItem {
   id: string;
   action: string;
   entity_type: string;
+  entity_id?: string | null;
   actor_name?: string | null;
   details?: Record<string, unknown> | null;
   created_at: string;
@@ -96,6 +97,7 @@ export interface DiagnosticReport {
   patient_id: string;
   title: string;
   report_reference_number?: string | null;
+  diagnostic_centre_id?: string | null;
   diagnostic_centre?: string | null;
   report_date?: string | null;
   original_filename: string;
@@ -122,6 +124,7 @@ export interface DiagnosticTest {
   unit?: string | null;
   reference_range?: string | null;
   test_date?: string | null;
+  diagnostic_centre_id?: string | null;
   diagnostic_centre?: string | null;
   notes?: string | null;
   created_at: string;
@@ -134,6 +137,7 @@ export interface DiagnosticTestInput {
   unit?: string;
   reference_range?: string;
   test_date?: string;
+  diagnostic_centre_id?: string;
   diagnostic_centre?: string;
   notes?: string;
   report_id?: string;
@@ -156,7 +160,10 @@ export interface PatientDiagnostics {
 export interface HospitalDirectoryItem {
   id: string;
   name: string;
+  facility_type?: string | null;
   district: string;
+  mandal?: string | null;
+  town?: string | null;
   state?: string | null;
   phone?: string | null;
   address?: string | null;
@@ -239,5 +246,6 @@ export interface ClinicDashboardData {
   avg_processing_hours?: number | null;
   recent_patients: Patient[];
   recent_referrals: ReferralSummary[];
+  recent_diagnostic_tests: DiagnosticTest[];
   recent_activity: PatientActivityItem[];
 }
