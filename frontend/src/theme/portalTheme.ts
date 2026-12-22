@@ -67,7 +67,7 @@ export function getPortalThemeByOrgType(orgType?: OrganizationType | null): Port
 }
 
 export function getPortalHomeRoute(orgType?: OrganizationType | null): string {
-  if (orgType === 'hospital') return '/hospital';
-  if (orgType === 'community_health_org') return '/asha';
-  return '/clinic';
+  if (orgType === 'hospital') return '/hospital/dashboard';
+  if (orgType === 'community_health_org') return '/asha/dashboard';
+  return '/clinic/dashboard';
 }

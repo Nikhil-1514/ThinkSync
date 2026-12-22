@@ -150,6 +150,10 @@ export const OrganizationPage: React.FC = () => {
             <p className="text-xs font-medium uppercase text-slate-500">Address</p>
             <p className="mt-1 text-sm text-slate-800">{org.address ?? '—'}</p>
           </div>
+          <div>
+            <p className="text-xs font-medium uppercase text-slate-500">Working Hours</p>
+            <p className="mt-1 text-sm text-slate-800">{org.working_hours ?? 'Mon–Sat, 9:00 AM – 5:00 PM'}</p>
+          </div>
         </div>
       )}
 

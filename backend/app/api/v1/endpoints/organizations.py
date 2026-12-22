@@ -191,7 +191,7 @@ def update_organization(
             message="Organization not found",
         )
 
-    for field in ("name", "phone", "address", "district", "state", "is_active"):
+    for field in ("name", "phone", "address", "district", "state", "working_hours", "is_active"):
         val = getattr(payload, field)
         if val is not None:
             setattr(org, field, val.strip() if isinstance(val, str) else val)

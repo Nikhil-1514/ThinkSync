@@ -25,6 +25,7 @@ class OrganizationUpdate(BaseModel):
     address: Optional[str] = None
     district: Optional[str] = Field(default=None, min_length=2, max_length=120)
     state: Optional[str] = Field(default=None, max_length=120)
+    working_hours: Optional[str] = Field(default=None, max_length=200)
     is_active: Optional[bool] = None
 
 
@@ -40,6 +41,7 @@ class OrganizationResponse(BaseModel):
     address: Optional[str] = None
     district: str
     state: Optional[str] = None
+    working_hours: Optional[str] = None
     is_active: bool
     created_at: datetime
     updated_at: datetime

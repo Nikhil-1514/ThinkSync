@@ -54,8 +54,13 @@ class Patient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Enum(Gender, name="gender_enum", native_enum=False), nullable=False
     )
     phone: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    alternate_phone: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    village: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     district: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    state: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    pincode: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    medical_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     service_area_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("service_areas.id", ondelete="SET NULL"),
@@ -134,6 +139,9 @@ class DiagnosticReport(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
+    report_reference_number: Mapped[Optional[str]] = mapped_column(
+        String(120), nullable=True
+    )
     diagnostic_centre: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     report_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -172,10 +180,10 @@ class DiagnosticTest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Index("ix_diagnostic_tests_patient_name", "patient_id", "standardized_name"),
     )
 
-    report_id: Mapped[uuid.UUID] = mapped_column(
+    report_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("diagnostic_reports.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     patient_id: Mapped[uuid.UUID] = mapped_column(
@@ -184,9 +192,16 @@ class DiagnosticTest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
         index=True,
     )
+    entered_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     raw_test_name: Mapped[str] = mapped_column(String(200), nullable=False)
     standardized_name: Mapped[str] = mapped_column(String(200), nullable=False)
     standardized_code: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    test_category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     test_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     result_value: Mapped[str] = mapped_column(String(200), nullable=False)
     numeric_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

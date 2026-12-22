@@ -75,6 +75,9 @@ class Referral(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     attached_report_ids: Mapped[Optional[list[str]]] = mapped_column(
         JSON, nullable=True
     )
+    attached_test_ids: Mapped[Optional[list[str]]] = mapped_column(
+        JSON, nullable=True
+    )
     consent_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False)
     reviewed_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),

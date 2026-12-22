@@ -1,13 +1,25 @@
 import React from 'react';
-import { Activity, Building2, ClipboardList, Clock, FileText, HeartHandshake, Users } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  Building2,
+  ClipboardList,
+  Clock,
+  FileText,
+  HeartHandshake,
+  LogOut,
+  Users,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { DashboardCard } from '../../components/ui/DashboardCard';
 import { EmptyState } from '../../components/ui/EmptyState';
+import { StatusBadge } from '../../components/ui/StatusBadge';
 
-export const ComingSoonModule: React.FC<{ title: string; phase: string; description: string }> = ({
-  title,
-  phase,
-  description,
-}) => (
+export const ComingSoonModule: React.FC<{
+  title: string;
+  phase: string;
+  description: string;
+}> = ({ title, phase, description }) => (
   <div className="space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
@@ -27,14 +39,61 @@ export const ComingSoonModule: React.FC<{ title: string; phase: string; descript
   </div>
 );
 
+const PortalWelcomeBanner: React.FC<{
+  stakeholderTitle: string;
+  subtitle: string;
+}> = ({ stakeholderTitle, subtitle }) => {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+            MediBridge • {stakeholderTitle}
+          </span>
+          {user?.active_membership && (
+            <StatusBadge status={user.active_membership.role} variant="info" />
+          )}
+        </div>
+        <h1 className="mt-1 text-xl font-bold text-slate-900">
+          Welcome, {user?.full_name}
+        </h1>
+        <p className="mt-0.5 text-sm text-slate-500">
+          {user?.active_membership?.organization_name} — {subtitle}
+        </p>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <div className="hidden sm:block text-right text-xs text-slate-500">
+          <p className="font-medium text-slate-700">{user?.email}</p>
+          <p>Authenticated Session</p>
+        </div>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>Logout</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const ClinicDashboardShell: React.FC = () => (
   <div className="space-y-6">
-    <div>
-      <h1 className="text-xl font-bold text-slate-900">Clinic Portal</h1>
-      <p className="text-sm text-slate-500">
-        Patient registration, diagnostic standardization, and structured hospital referrals.
-      </p>
-    </div>
+    <PortalWelcomeBanner
+      stakeholderTitle="General Clinic Portal"
+      subtitle="Patient registration, diagnostic standardization, and hospital referrals."
+    />
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <DashboardCard title="Registered Patients" value="—" icon={Users} tone="blue" subtitle="Coming in Phase 2" />
       <DashboardCard title="Diagnostic Reports" value="—" icon={FileText} tone="blue" subtitle="Coming in Phase 3" />
@@ -43,19 +102,17 @@ export const ClinicDashboardShell: React.FC = () => (
     </div>
     <EmptyState
       title="Clinic Portal Foundation Ready (Phase 1)"
-      description="Authentication, organization isolation, Organization & Membership management, and My Profile are active. Patient Management (Phase 2) and Diagnostic Intelligence (Phase 3) are pending."
+      description="Authentication, organization isolation, Organization & Membership management, and My Profile are active. Clinical modules will be built in Phases 2–4."
     />
   </div>
 );
 
 export const HospitalDashboardShell: React.FC = () => (
   <div className="space-y-6">
-    <div>
-      <h1 className="text-xl font-bold text-slate-900">Hospital Referral Portal</h1>
-      <p className="text-sm text-slate-500">
-        Incoming referral triage, clinical review, and ASHA worker allocation.
-      </p>
-    </div>
+    <PortalWelcomeBanner
+      stakeholderTitle="Hospital Portal"
+      subtitle="Incoming referral triage, clinical review, and ASHA worker allocation."
+    />
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <DashboardCard title="Incoming Referrals" value="—" icon={ClipboardList} tone="indigo" subtitle="Coming in Phase 4" />
       <DashboardCard title="Pending Review" value="—" icon={FileText} tone="amber" subtitle="Coming in Phase 4" />
@@ -64,19 +121,17 @@ export const HospitalDashboardShell: React.FC = () => (
     </div>
     <EmptyState
       title="Hospital Portal Foundation Ready (Phase 1)"
-      description="Hospital authentication and role isolation are active. Use Organization and My Profile in the sidebar to test Phase 1 features. Referral Inbox and ASHA Allocation will be built in Phases 4–5."
+      description="Hospital authentication and role isolation are active. Use Organization and My Profile in the sidebar to inspect Phase 1 features. Referral Inbox and ASHA Allocation will be built in Phases 4–5."
     />
   </div>
 );
 
 export const AshaDashboardShell: React.FC = () => (
   <div className="space-y-5">
-    <div>
-      <h1 className="text-xl font-bold text-slate-900">ASHA Worker Portal</h1>
-      <p className="text-sm text-slate-500">
-        Mobile-first outreach for assigned patients, scheme assistance, and transport coordination.
-      </p>
-    </div>
+    <PortalWelcomeBanner
+      stakeholderTitle="ASHA Worker Portal"
+      subtitle="Mobile-first outreach for assigned patients, scheme assistance, and visits."
+    />
     <div className="grid gap-3 grid-cols-2">
       <DashboardCard title="Assigned Patients" value="—" icon={Users} tone="emerald" subtitle="Coming in Phase 5" />
       <DashboardCard title="Pending Contacts" value="—" icon={HeartHandshake} tone="amber" subtitle="Coming in Phase 5" />

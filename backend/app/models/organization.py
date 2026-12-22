@@ -37,6 +37,7 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     district: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     state: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    working_hours: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     memberships: Mapped[list["OrganizationMembership"]] = relationship(

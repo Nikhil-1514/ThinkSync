@@ -1,15 +1,17 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
   Activity,
   Bell,
   Building2,
+  CheckCheck,
   LogOut,
   Menu,
   UserCircle,
   X,
 } from 'lucide-react';
+import { notificationsApi, type NotificationItem } from '../../api/notifications';
 import { useAuth } from '../../context/AuthContext';
 import { getPortalThemeByOrgType } from '../../theme/portalTheme';
 
@@ -34,8 +36,54 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+
   const membership = user?.active_membership;
   const theme = getPortalThemeByOrgType(membership?.organization_type);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await notificationsApi.list();
+      setNotifications(res.items);
+      setUnreadCount(res.unread_count);
+    } catch {
+      // Keep UI resilient if notification polling fails transiently
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications]);
+
+  const handleMarkRead = async (n: NotificationItem) => {
+    if (!n.is_read) {
+      try {
+        await notificationsApi.markRead(n.id);
+        await loadNotifications();
+      } catch {
+        // ignore
+      }
+    }
+    setNotifOpen(false);
+    if (
+      n.related_entity_type === 'referral' &&
+      n.related_entity_id &&
+      membership?.organization_type === 'clinic'
+    ) {
+      navigate(`/clinic/referrals/${n.related_entity_id}`);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await notificationsApi.markAllRead();
+      await loadNotifications();
+    } catch {
+      // ignore
+    }
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -47,14 +95,14 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
       {/* Mobile backdrop */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden"
+          className="fixed inset-0 z-30 bg-slate-900/50 lg:hidden print:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r transition-transform duration-200 lg:static lg:translate-x-0 print:hidden ${
           theme.sidebarBg
         } ${theme.sidebarBorder} ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
@@ -151,7 +199,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
       {/* Main Content */}
       <div className="flex flex-1 flex-col min-w-0">
         {/* Top Navbar */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6 print:hidden">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -170,13 +218,77 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           </div>
 
           <div className="flex items-center gap-3">
-            <span
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-500"
-              title="Notification center will be added in Phase 7"
-            >
-              <Bell className="h-3.5 w-3.5 text-slate-400" />
-              Notifications: Phase 7
-            </span>
+            {/* Notification Center */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen((prev) => !prev);
+                  if (!notifOpen) void loadNotifications();
+                }}
+                className="relative rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white shadow-xl z-50">
+                  <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <span className="text-sm font-semibold text-slate-900">
+                      Notifications ({unreadCount} unread)
+                    </span>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllRead}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:underline"
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        <span>Mark all read</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 ? (
+                      <p className="px-4 py-6 text-center text-xs text-slate-500">
+                        No notifications yet.
+                      </p>
+                    ) : (
+                      notifications.map((n) => (
+                        <button
+                          key={n.id}
+                          type="button"
+                          onClick={() => void handleMarkRead(n)}
+                          className={`w-full px-4 py-3 text-left transition-colors hover:bg-slate-50 ${
+                            n.is_read ? 'bg-white' : 'bg-sky-50/60'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-900">
+                              {n.title}
+                            </p>
+                            {!n.is_read && (
+                              <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-teal-600" />
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-600">{n.message}</p>
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            {new Date(n.created_at).toLocaleString()}
+                          </p>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="text-right">
               <p className="text-sm font-medium text-slate-900">{user?.full_name}</p>
               <p className="text-xs capitalize text-slate-500">
@@ -186,7 +298,13 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
           </div>
         </header>
 
-        <main className={`flex-1 ${mobileFirst ? 'p-4 sm:p-6 max-w-4xl mx-auto w-full' : 'p-4 sm:p-6 lg:p-8'}`}>
+        <main
+          className={`flex-1 ${
+            mobileFirst
+              ? 'p-4 sm:p-6 max-w-4xl mx-auto w-full'
+              : 'p-4 sm:p-6 lg:p-8'
+          }`}
+        >
           <Outlet />
         </main>
       </div>

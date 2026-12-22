@@ -46,6 +46,7 @@ class ReferralUrgency(str, enum.Enum):
 
 
 class ReferralStatus(str, enum.Enum):
+    DRAFT = "draft"
     SUBMITTED = "submitted"
     UNDER_REVIEW = "under_review"
     MORE_INFO_REQUESTED = "more_info_requested"

@@ -49,6 +49,7 @@ export interface Organization {
   address?: string | null;
   district: string;
   state?: string | null;
+  working_hours?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
