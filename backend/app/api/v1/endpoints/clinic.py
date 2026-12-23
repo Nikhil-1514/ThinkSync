@@ -27,6 +27,7 @@ from app.models.enums import (
     ConsentType,
     ExtractionStatus,
     OrganizationType,
+    ReferralRecipientStatus,
     ReferralStatus,
     UserRole,
 )
@@ -44,12 +45,15 @@ from app.models.patient import (
     PatientConsent,
 )
 from app.models.referral import (
+    Appointment,
     AshaAssignment,
     Referral,
+    ReferralRecipient,
     ReferralStatusHistory,
 )
 from app.models.support import AuditLog, Notification
 from app.schemas.clinic import (
+    BroadcastHospitalItem,
     ClinicDashboardResponse,
     ConsentUpdateRequest,
     DiagnosticComparisonItem,
@@ -67,6 +71,8 @@ from app.schemas.clinic import (
     ReferralCreate,
     ReferralDetailResponse,
     ReferralMoreInfoResponseRequest,
+    ReferralRecipientItem,
+    ReferralRecipientSummary,
     ReferralStatusHistoryItem,
     ReferralSummaryResponse,
     ReferralUpdateDraft,
@@ -193,10 +199,32 @@ def _to_report_response(
     )
 
 
+def _get_active_registered_hospitals(db: Session) -> List[Organization]:
+    """Return active Hospital organizations that have at least one active MediBridge user."""
+    return list(
+        db.scalars(
+            select(Organization)
+            .where(
+                Organization.org_type == OrganizationType.HOSPITAL,
+                Organization.is_active.is_(True),
+                Organization.id.in_(
+                    select(OrganizationMembership.organization_id)
+                    .join(User, OrganizationMembership.user_id == User.id)
+                    .where(
+                        OrganizationMembership.is_active.is_(True),
+                        User.is_active.is_(True),
+                    )
+                ),
+            )
+            .order_by(Organization.name.asc())
+        ).all()
+    )
+
+
 def _to_referral_summary(
     referral: Referral,
     patient: Patient,
-    hospital: Organization,
+    hospital: Optional[Organization],
 ) -> ReferralSummaryResponse:
     return ReferralSummaryResponse(
         id=referral.id,
@@ -204,8 +232,14 @@ def _to_referral_summary(
         patient_id=patient.id,
         patient_code=patient.patient_code,
         patient_name=patient.full_name,
-        receiving_hospital_id=hospital.id,
-        receiving_hospital_name=hospital.name,
+        receiving_hospital_id=hospital.id if hospital else referral.receiving_hospital_id,
+        receiving_hospital_name=(
+            hospital.name
+            if hospital
+            else ("Broadcast (Multi-Hospital)" if referral.is_broadcast else "Pending Hospital")
+        ),
+        accepted_hospital_id=referral.accepted_hospital_id,
+        is_broadcast=referral.is_broadcast,
         requested_department_name=referral.requested_department_name,
         referral_reason=referral.referral_reason,
         urgency=referral.urgency,
@@ -399,7 +433,7 @@ def get_clinic_dashboard(
     recent_ref_rows = db.execute(
         select(Referral, Patient, Organization)
         .join(Patient, Referral.patient_id == Patient.id)
-        .join(Organization, Referral.receiving_hospital_id == Organization.id)
+        .outerjoin(Organization, Referral.receiving_hospital_id == Organization.id)
         .where(Referral.referring_clinic_id == clinic_org_id)
         .order_by(Referral.updated_at.desc())
         .limit(5)
@@ -1210,7 +1244,7 @@ def list_clinic_referrals(
     query = (
         select(Referral, Patient, Organization)
         .join(Patient, Referral.patient_id == Patient.id)
-        .join(Organization, Referral.receiving_hospital_id == Organization.id)
+        .outerjoin(Organization, Referral.receiving_hospital_id == Organization.id)
         .where(Referral.referring_clinic_id == clinic_org_id)
     )
 
@@ -1243,6 +1277,25 @@ def list_clinic_referrals(
     )
 
 
+@router.get("/broadcast-hospitals", response_model=List[BroadcastHospitalItem])
+def list_broadcast_hospitals(
+    ctx: AuthContext = Depends(CLINIC_ACCESS),
+    db: Session = Depends(get_db),
+) -> List[BroadcastHospitalItem]:
+    _require_clinic_org_id(ctx)
+    hospitals = _get_active_registered_hospitals(db)
+    return [
+        BroadcastHospitalItem(
+            id=h.id,
+            name=h.name,
+            facility_type=h.facility_type,
+            district=h.district,
+            mandal=h.mandal,
+        )
+        for h in hospitals
+    ]
+
+
 @router.post(
     "/referrals",
     response_model=ReferralDetailResponse,
@@ -1256,40 +1309,52 @@ def create_referral(
     clinic_org_id = _require_clinic_org_id(ctx)
     patient = _get_clinic_patient_or_404(db, payload.patient_id, clinic_org_id)
 
-    if payload.receiving_hospital_id is None:
-        raise AppError(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            code="HOSPITAL_REQUIRED",
-            message="Please select a receiving hospital",
-        )
+    hospital: Optional[Organization] = None
+    target_hospitals: List[Organization] = []
 
-    hospital = db.scalar(
-        select(Organization).where(
-            Organization.id == payload.receiving_hospital_id,
-            Organization.org_type == OrganizationType.HOSPITAL,
-            Organization.is_active.is_(True),
-        )
-    )
-    if hospital is None:
-        raise AppError(
-            status_code=status.HTTP_404_NOT_FOUND,
-            code="HOSPITAL_NOT_FOUND",
-            message="Receiving hospital not found or inactive",
-        )
-
-    if payload.department_id is not None:
-        dept = db.scalar(
-            select(Department).where(
-                Department.id == payload.department_id,
-                Department.hospital_id == hospital.id,
+    if payload.broadcast_to_all:
+        target_hospitals = _get_active_registered_hospitals(db)
+        if not target_hospitals:
+            raise AppError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="NO_REGISTERED_HOSPITALS",
+                message="No active registered MediBridge hospitals are available for broadcasting",
+            )
+    else:
+        if payload.receiving_hospital_id is None:
+            raise AppError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="HOSPITAL_REQUIRED",
+                message="Please select a receiving hospital or choose Broadcast to all hospitals",
+            )
+        hospital = db.scalar(
+            select(Organization).where(
+                Organization.id == payload.receiving_hospital_id,
+                Organization.org_type == OrganizationType.HOSPITAL,
+                Organization.is_active.is_(True),
             )
         )
-        if dept is None:
+        if hospital is None:
             raise AppError(
                 status_code=status.HTTP_404_NOT_FOUND,
-                code="DEPARTMENT_NOT_FOUND",
-                message="Selected department does not belong to the receiving hospital",
+                code="HOSPITAL_NOT_FOUND",
+                message="Receiving hospital not found or inactive",
             )
+        target_hospitals = [hospital]
+
+        if payload.department_id is not None:
+            dept = db.scalar(
+                select(Department).where(
+                    Department.id == payload.department_id,
+                    Department.hospital_id == hospital.id,
+                )
+            )
+            if dept is None:
+                raise AppError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="DEPARTMENT_NOT_FOUND",
+                    message="Selected department does not belong to the receiving hospital",
+                )
 
     _validate_attachments(
         db,
@@ -1329,8 +1394,9 @@ def create_referral(
         patient_id=patient.id,
         referring_clinic_id=clinic_org_id,
         referring_user_id=ctx.user.id,
-        receiving_hospital_id=hospital.id,
-        department_id=payload.department_id,
+        receiving_hospital_id=hospital.id if hospital else None,
+        is_broadcast=payload.broadcast_to_all,
+        department_id=payload.department_id if hospital else None,
         requested_department_name=(
             payload.requested_department_name.strip()
             if payload.requested_department_name
@@ -1362,36 +1428,52 @@ def create_referral(
             notes=(
                 "Referral saved as draft"
                 if payload.is_draft
-                else "Referral submitted by clinic"
+                else (
+                    f"Referral broadcast to {len(target_hospitals)} active MediBridge hospital(s)"
+                    if payload.broadcast_to_all
+                    else "Referral submitted by clinic"
+                )
             ),
         )
     )
 
+    if not payload.is_draft:
+        for h in target_hospitals:
+            db.add(
+                ReferralRecipient(
+                    referral_id=referral.id,
+                    hospital_id=h.id,
+                    status=ReferralRecipientStatus.SENT,
+                )
+            )
+            db.add(
+                Notification(
+                    user_id=ctx.user.id,
+                    organization_id=h.id,
+                    title=f"New {'Broadcast ' if payload.broadcast_to_all else ''}Referral ({referral.referral_code})",
+                    message=f"Referral for {patient.full_name} ({referral.requested_department_name}).",
+                    category="new_referral",
+                    related_entity_type="referral",
+                    related_entity_id=str(referral.id),
+                )
+            )
+
     log_audit_event(
         db,
-        action="REFERRAL_DRAFT_CREATED" if payload.is_draft else "REFERRAL_CREATED",
+        action="REFERRAL_DRAFT_CREATED"
+        if payload.is_draft
+        else ("REFERRAL_BROADCAST" if payload.broadcast_to_all else "REFERRAL_CREATED"),
         entity_type="referral",
         entity_id=str(referral.id),
         actor_user_id=ctx.user.id,
         organization_id=clinic_org_id,
         details={
             "referral_code": referral.referral_code,
-            "hospital_id": str(hospital.id),
+            "is_broadcast": payload.broadcast_to_all,
+            "recipient_count": len(target_hospitals),
             "status": initial_status.value,
         },
     )
-    if not payload.is_draft:
-        db.add(
-            Notification(
-                user_id=ctx.user.id,
-                organization_id=hospital.id,
-                title=f"New Incoming Referral ({referral.referral_code})",
-                message=f"Referral for {patient.full_name} ({referral.requested_department_name}).",
-                category="new_referral",
-                related_entity_type="referral",
-                related_entity_id=str(referral.id),
-            )
-        )
     db.commit()
     return get_clinic_referral_detail(referral.id, ctx=ctx, db=db)
 
@@ -1423,6 +1505,12 @@ def update_draft_referral(
             code="NOT_A_DRAFT",
             message="Only draft referrals can be edited",
         )
+
+    if payload.broadcast_to_all is True:
+        referral.is_broadcast = True
+        referral.receiving_hospital_id = None
+    elif payload.broadcast_to_all is False:
+        referral.is_broadcast = False
 
     if payload.receiving_hospital_id is not None:
         hospital = db.scalar(
@@ -1497,25 +1585,47 @@ def update_draft_referral(
                 notes="Draft referral finalized and submitted by clinic",
             )
         )
+        target_hospitals: List[Organization] = []
+        if referral.is_broadcast:
+            target_hospitals = _get_active_registered_hospitals(db)
+            if not target_hospitals:
+                raise AppError(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    code="NO_REGISTERED_HOSPITALS",
+                    message="No active registered MediBridge hospitals are available for broadcasting",
+                )
+        elif referral.receiving_hospital_id is not None:
+            hosp = db.get(Organization, referral.receiving_hospital_id)
+            if hosp is not None:
+                target_hospitals = [hosp]
+
+        for h in target_hospitals:
+            db.add(
+                ReferralRecipient(
+                    referral_id=referral.id,
+                    hospital_id=h.id,
+                    status=ReferralRecipientStatus.SENT,
+                )
+            )
+            db.add(
+                Notification(
+                    user_id=ctx.user.id,
+                    organization_id=h.id,
+                    title=f"New {'Broadcast ' if referral.is_broadcast else ''}Referral ({referral.referral_code})",
+                    message=f"Referral submitted for {referral.requested_department_name}.",
+                    category="new_referral",
+                    related_entity_type="referral",
+                    related_entity_id=str(referral.id),
+                )
+            )
         log_audit_event(
             db,
-            action="REFERRAL_CREATED",
+            action="REFERRAL_BROADCAST" if referral.is_broadcast else "REFERRAL_CREATED",
             entity_type="referral",
             entity_id=str(referral.id),
             actor_user_id=ctx.user.id,
             organization_id=clinic_org_id,
-            details={"referral_code": referral.referral_code},
-        )
-        db.add(
-            Notification(
-                user_id=ctx.user.id,
-                organization_id=referral.receiving_hospital_id,
-                title=f"New Incoming Referral ({referral.referral_code})",
-                message=f"Referral submitted for {referral.requested_department_name}.",
-                category="new_referral",
-                related_entity_type="referral",
-                related_entity_id=str(referral.id),
-            )
+            details={"referral_code": referral.referral_code, "is_broadcast": referral.is_broadcast},
         )
     else:
         log_audit_event(
@@ -1541,7 +1651,7 @@ def get_clinic_referral_detail(
     row = db.execute(
         select(Referral, Patient, Organization)
         .join(Patient, Referral.patient_id == Patient.id)
-        .join(Organization, Referral.receiving_hospital_id == Organization.id)
+        .outerjoin(Organization, Referral.receiving_hospital_id == Organization.id)
         .where(
             Referral.id == referral_id,
             Referral.referring_clinic_id == clinic_org_id,
@@ -1625,6 +1735,78 @@ def get_clinic_referral_detail(
             "assigned_at": assignment.assigned_at.isoformat(),
         }
 
+    recipient_rows = db.execute(
+        select(ReferralRecipient, Organization)
+        .join(Organization, ReferralRecipient.hospital_id == Organization.id)
+        .where(ReferralRecipient.referral_id == referral.id)
+        .order_by(Organization.name.asc())
+    ).all()
+    recipients_list = [
+        ReferralRecipientItem(
+            id=rr.id,
+            hospital_id=org.id,
+            hospital_name=org.name,
+            hospital_district=org.district,
+            status=rr.status,
+            received_at=rr.received_at,
+            reviewed_at=rr.reviewed_at,
+            response_at=rr.response_at,
+            response_reason=rr.response_reason,
+        )
+        for rr, org in recipient_rows
+    ]
+    accepted_org = (
+        db.get(Organization, referral.accepted_hospital_id)
+        if referral.accepted_hospital_id
+        else None
+    )
+    recipient_summary = (
+        ReferralRecipientSummary(
+            total_notified=len(recipients_list),
+            received_count=sum(
+                1
+                for r in recipients_list
+                if r.status != ReferralRecipientStatus.SENT
+            ),
+            under_review_count=sum(
+                1
+                for r in recipients_list
+                if r.status == ReferralRecipientStatus.UNDER_REVIEW
+            ),
+            more_info_requested_count=sum(
+                1
+                for r in recipients_list
+                if r.status == ReferralRecipientStatus.MORE_INFO_REQUESTED
+            ),
+            rejected_count=sum(
+                1
+                for r in recipients_list
+                if r.status == ReferralRecipientStatus.REJECTED
+            ),
+            accepted_hospital_id=referral.accepted_hospital_id,
+            accepted_hospital_name=accepted_org.name if accepted_org else None,
+        )
+        if recipients_list
+        else None
+    )
+    appt_rows = db.scalars(
+        select(Appointment)
+        .where(Appointment.referral_id == referral.id)
+        .order_by(Appointment.appointment_date.asc(), Appointment.appointment_time.asc())
+    ).all()
+    appointments_list = [
+        {
+            "id": str(a.id),
+            "department_name": a.department_name,
+            "appointment_date": str(a.appointment_date),
+            "appointment_time": str(a.appointment_time),
+            "assigned_doctor_name": a.assigned_doctor_name,
+            "instructions": a.instructions,
+            "status": a.status.value,
+        }
+        for a in appt_rows
+    ]
+
     summary = _to_referral_summary(referral, patient, hospital)
     return ReferralDetailResponse(
         **summary.model_dump(),
@@ -1658,7 +1840,88 @@ def get_clinic_referral_detail(
         attached_tests=[DiagnosticTestResponse.model_validate(t) for t in attached_tests],
         status_history=history_items,
         asha_assignment=asha_summary,
+        recipients=recipients_list,
+        recipient_summary=recipient_summary,
+        appointments=appointments_list,
     )
+
+
+@router.post("/referrals/{referral_id}/withdraw", response_model=ReferralDetailResponse)
+def withdraw_referral(
+    referral_id: uuid.UUID,
+    ctx: AuthContext = Depends(CLINIC_ACCESS),
+    db: Session = Depends(get_db),
+) -> ReferralDetailResponse:
+    clinic_org_id = _require_clinic_org_id(ctx)
+    referral = db.scalar(
+        select(Referral).where(
+            Referral.id == referral_id,
+            Referral.referring_clinic_id == clinic_org_id,
+        )
+    )
+    if referral is None:
+        raise AppError(
+            status_code=status.HTTP_404_NOT_FOUND,
+            code="REFERRAL_NOT_FOUND",
+            message="Referral not found in your clinic",
+        )
+    if referral.accepted_hospital_id is not None or referral.status in {
+        ReferralStatus.APPROVED,
+        ReferralStatus.VISIT_SCHEDULED,
+        ReferralStatus.ASHA_ASSIGNED,
+        ReferralStatus.PATIENT_CONTACTED,
+        ReferralStatus.ATTENDED,
+        ReferralStatus.COMPLETED,
+    }:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="REFERRAL_ALREADY_ACCEPTED",
+            message="Cannot withdraw a referral after a hospital has accepted it",
+        )
+    if referral.status == ReferralStatus.WITHDRAWN:
+        return get_clinic_referral_detail(referral.id, ctx=ctx, db=db)
+
+    now = datetime.now(timezone.utc)
+    prev_status = referral.status
+    referral.status = ReferralStatus.WITHDRAWN
+    db.add(
+        ReferralStatusHistory(
+            referral_id=referral.id,
+            from_status=prev_status,
+            to_status=ReferralStatus.WITHDRAWN,
+            changed_by_user_id=ctx.user.id,
+            notes="Referral withdrawn by referring clinic",
+        )
+    )
+    recipients = db.scalars(
+        select(ReferralRecipient).where(ReferralRecipient.referral_id == referral.id)
+    ).all()
+    for rr in recipients:
+        if rr.status not in {ReferralRecipientStatus.REJECTED, ReferralRecipientStatus.WITHDRAWN}:
+            rr.status = ReferralRecipientStatus.WITHDRAWN
+            rr.response_at = now
+            rr.response_reason = "Withdrawn by clinic"
+            db.add(
+                Notification(
+                    user_id=ctx.user.id,
+                    organization_id=rr.hospital_id,
+                    title=f"Referral Withdrawn ({referral.referral_code})",
+                    message="The referring clinic withdrew this referral request.",
+                    category="referral_update",
+                    related_entity_type="referral",
+                    related_entity_id=str(referral.id),
+                )
+            )
+    log_audit_event(
+        db,
+        action="REFERRAL_WITHDRAWN",
+        entity_type="referral",
+        entity_id=str(referral.id),
+        actor_user_id=ctx.user.id,
+        organization_id=clinic_org_id,
+    )
+    db.commit()
+    return get_clinic_referral_detail(referral.id, ctx=ctx, db=db)
 
 
 @router.post(
@@ -1738,16 +2001,31 @@ def respond_to_more_info_request(
         actor_user_id=ctx.user.id,
         organization_id=clinic_org_id,
     )
-    db.add(
-        Notification(
-            user_id=ctx.user.id,
-            organization_id=referral.receiving_hospital_id,
-            title=f"Clinic Responded ({referral.referral_code})",
-            message=f"Clinic submitted additional information for {referral.referral_code}.",
-            category="clinic_response",
-            related_entity_type="referral",
-            related_entity_id=str(referral.id),
+    notify_hospitals: List[uuid.UUID] = []
+    if referral.receiving_hospital_id:
+        notify_hospitals.append(referral.receiving_hospital_id)
+    req_recipients = db.scalars(
+        select(ReferralRecipient).where(
+            ReferralRecipient.referral_id == referral.id,
+            ReferralRecipient.status == ReferralRecipientStatus.MORE_INFO_REQUESTED,
         )
-    )
+    ).all()
+    for rr in req_recipients:
+        rr.status = ReferralRecipientStatus.UNDER_REVIEW
+        if rr.hospital_id not in notify_hospitals:
+            notify_hospitals.append(rr.hospital_id)
+
+    for h_id in notify_hospitals:
+        db.add(
+            Notification(
+                user_id=ctx.user.id,
+                organization_id=h_id,
+                title=f"Clinic Responded ({referral.referral_code})",
+                message="Additional information has been submitted by the referring clinic.",
+                category="referral_update",
+                related_entity_type="referral",
+                related_entity_id=str(referral.id),
+            )
+        )
     db.commit()
     return get_clinic_referral_detail(referral.id, ctx=ctx, db=db)

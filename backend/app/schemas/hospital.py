@@ -8,6 +8,7 @@ from app.models.enums import (
     AppointmentStatus,
     AshaAssignmentStatus,
     ContactStatus,
+    ReferralRecipientStatus,
     ReferralStatus,
     ReferralUrgency,
 )
@@ -31,6 +32,10 @@ class HospitalReferralSummary(BaseModel):
     referral_reason: str
     urgency: ReferralUrgency
     status: ReferralStatus
+    is_broadcast: bool = False
+    recipient_status: Optional[ReferralRecipientStatus] = None
+    accepted_hospital_id: Optional[uuid.UUID] = None
+    accepted_by_current_hospital: bool = False
     created_at: datetime
     updated_at: datetime
 

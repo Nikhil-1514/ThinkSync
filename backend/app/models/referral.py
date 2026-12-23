@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     Time,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -24,6 +25,7 @@ from app.models.enums import (
     AppointmentStatus,
     AshaAssignmentStatus,
     ContactStatus,
+    ReferralRecipientStatus,
     ReferralStatus,
     ReferralUrgency,
 )
@@ -55,11 +57,18 @@ class Referral(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    receiving_hospital_id: Mapped[uuid.UUID] = mapped_column(
+    receiving_hospital_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("organizations.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
     )
+    accepted_hospital_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    is_broadcast: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     department_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("departments.id", ondelete="SET NULL"),
@@ -119,6 +128,58 @@ class Referral(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     followups: Mapped[list["Followup"]] = relationship(
         back_populates="referral", cascade="all, delete-orphan"
     )
+    recipients: Mapped[list["ReferralRecipient"]] = relationship(
+        back_populates="referral", cascade="all, delete-orphan"
+    )
+
+
+class ReferralRecipient(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "referral_recipients"
+    __table_args__ = (
+        UniqueConstraint(
+            "referral_id", "hospital_id", name="uq_referral_recipient_hospital"
+        ),
+        Index("ix_referral_recipients_hospital_status", "hospital_id", "status"),
+    )
+
+    referral_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("referrals.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    hospital_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[ReferralRecipientStatus] = mapped_column(
+        Enum(
+            ReferralRecipientStatus,
+            name="referral_recipient_status_enum",
+            native_enum=False,
+        ),
+        default=ReferralRecipientStatus.SENT,
+        nullable=False,
+    )
+    received_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    response_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    response_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewed_by_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    referral: Mapped["Referral"] = relationship(back_populates="recipients")
 
 
 class ReferralStatusHistory(UUIDPrimaryKeyMixin, TimestampMixin, Base):

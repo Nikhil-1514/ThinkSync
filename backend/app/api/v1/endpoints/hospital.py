@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import FileResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -17,6 +17,7 @@ from app.models.enums import (
     ConsentType,
     ContactStatus,
     OrganizationType,
+    ReferralRecipientStatus,
     ReferralStatus,
     UserRole,
 )
@@ -39,6 +40,7 @@ from app.models.referral import (
     AshaAssignment,
     Followup,
     Referral,
+    ReferralRecipient,
     ReferralStatusHistory,
 )
 from app.models.support import AuditLog, Notification
@@ -111,6 +113,28 @@ def _require_hospital_org_id(ctx: AuthContext) -> uuid.UUID:
     return ctx.organization_id
 
 
+def _hospital_referral_scope(hospital_org_id: uuid.UUID):
+    return or_(
+        Referral.receiving_hospital_id == hospital_org_id,
+        Referral.id.in_(
+            select(ReferralRecipient.referral_id).where(
+                ReferralRecipient.hospital_id == hospital_org_id
+            )
+        ),
+    )
+
+
+def _get_recipient_row(
+    db: Session, referral_id: uuid.UUID, hospital_org_id: uuid.UUID
+) -> Optional[ReferralRecipient]:
+    return db.scalar(
+        select(ReferralRecipient).where(
+            ReferralRecipient.referral_id == referral_id,
+            ReferralRecipient.hospital_id == hospital_org_id,
+        )
+    )
+
+
 def _get_hospital_referral_or_404(
     db: Session, referral_id: uuid.UUID, hospital_org_id: uuid.UUID
 ) -> tuple[Referral, Patient, Organization]:
@@ -120,7 +144,7 @@ def _get_hospital_referral_or_404(
         .join(Organization, Referral.referring_clinic_id == Organization.id)
         .where(
             Referral.id == referral_id,
-            Referral.receiving_hospital_id == hospital_org_id,
+            _hospital_referral_scope(hospital_org_id),
             Referral.status != ReferralStatus.DRAFT,
         )
     ).first()
@@ -150,7 +174,11 @@ def _check_patient_consent_active(db: Session, patient_id: uuid.UUID) -> bool:
 
 
 def _to_referral_summary(
-    referral: Referral, patient: Patient, clinic: Organization
+    referral: Referral,
+    patient: Patient,
+    clinic: Organization,
+    recipient: Optional[ReferralRecipient] = None,
+    hospital_org_id: Optional[uuid.UUID] = None,
 ) -> HospitalReferralSummary:
     return HospitalReferralSummary(
         id=referral.id,
@@ -164,6 +192,12 @@ def _to_referral_summary(
         referral_reason=referral.referral_reason,
         urgency=referral.urgency,
         status=referral.status,
+        is_broadcast=referral.is_broadcast,
+        recipient_status=recipient.status if recipient else None,
+        accepted_hospital_id=referral.accepted_hospital_id,
+        accepted_by_current_hospital=bool(
+            hospital_org_id and referral.accepted_hospital_id == hospital_org_id
+        ),
         created_at=referral.created_at,
         updated_at=referral.updated_at,
     )
@@ -322,8 +356,8 @@ def get_hospital_dashboard(
     today = date.today()
 
     base_ref = select(func.count(Referral.id)).where(
-        Referral.receiving_hospital_id == hospital_org_id,
-        Referral.status != ReferralStatus.DRAFT,
+        _hospital_referral_scope(hospital_org_id),
+        Referral.status.notin_([ReferralStatus.DRAFT, ReferralStatus.WITHDRAWN]),
     )
 
     total_incoming = db.scalar(base_ref) or 0
@@ -428,7 +462,7 @@ def get_hospital_dashboard(
         .join(Patient, Referral.patient_id == Patient.id)
         .join(Organization, Referral.referring_clinic_id == Organization.id)
         .where(
-            Referral.receiving_hospital_id == hospital_org_id,
+            _hospital_referral_scope(hospital_org_id),
             Referral.status != ReferralStatus.DRAFT,
         )
         .order_by(Referral.created_at.desc())
@@ -514,12 +548,18 @@ def list_hospital_referrals(
         .join(Patient, Referral.patient_id == Patient.id)
         .join(Organization, Referral.referring_clinic_id == Organization.id)
         .where(
-            Referral.receiving_hospital_id == hospital_org_id,
+            _hospital_referral_scope(hospital_org_id),
             Referral.status != ReferralStatus.DRAFT,
         )
     )
 
     if inbox_only:
+        closed_rec_ids = select(ReferralRecipient.referral_id).where(
+            ReferralRecipient.hospital_id == hospital_org_id,
+            ReferralRecipient.status.in_(
+                [ReferralRecipientStatus.REJECTED, ReferralRecipientStatus.WITHDRAWN]
+            ),
+        )
         query = query.where(
             Referral.status.in_(
                 {
@@ -527,7 +567,9 @@ def list_hospital_referrals(
                     ReferralStatus.UNDER_REVIEW,
                     ReferralStatus.MORE_INFO_REQUESTED,
                 }
-            )
+            ),
+            Referral.accepted_hospital_id.is_(None),
+            Referral.id.notin_(closed_rec_ids),
         )
     if status_filter is not None:
         query = query.where(Referral.status == status_filter)
@@ -555,7 +597,16 @@ def list_hospital_referrals(
     ).all()
 
     return PaginatedResponse(
-        items=[_to_referral_summary(r, p, c) for r, p, c in rows],
+        items=[
+            _to_referral_summary(
+                r,
+                p,
+                c,
+                _get_recipient_row(db, r.id, hospital_org_id),
+                hospital_org_id,
+            )
+            for r, p, c in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,
@@ -572,6 +623,13 @@ def get_hospital_referral_detail(
     referral, patient, clinic = _get_hospital_referral_or_404(
         db, referral_id, hospital_org_id
     )
+    recipient = _get_recipient_row(db, referral.id, hospital_org_id)
+    if recipient is not None and recipient.status == ReferralRecipientStatus.SENT:
+        recipient.status = ReferralRecipientStatus.RECEIVED
+        recipient.received_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(recipient)
+
     consent_active = _check_patient_consent_active(db, patient.id)
 
     report_uuids = [uuid.UUID(rid) for rid in (referral.attached_report_ids or [])]
@@ -665,7 +723,9 @@ def get_hospital_referral_detail(
         else None
     )
 
-    summary = _to_referral_summary(referral, patient, clinic)
+    summary = _to_referral_summary(
+        referral, patient, clinic, recipient, hospital_org_id
+    )
     return HospitalReferralDetail(
         **summary.model_dump(),
         clinical_notes=referral.clinical_notes,
@@ -720,6 +780,15 @@ def get_authorized_patient_records(
     referral, patient, _ = _get_hospital_referral_or_404(
         db, referral_id, hospital_org_id
     )
+
+    if referral.accepted_hospital_id != hospital_org_id and not (
+        not referral.is_broadcast and referral.receiving_hospital_id == hospital_org_id
+    ):
+        raise AppError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="NOT_ACCEPTING_HOSPITAL",
+            message="Only the hospital that accepted this referral can schedule an appointment",
+        )
     if not _check_patient_consent_active(db, patient.id):
         raise AppError(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -771,7 +840,7 @@ def download_authorized_report(
     # Verify report is attached to an active non-draft referral addressed to this hospital
     hospital_referrals = db.scalars(
         select(Referral).where(
-            Referral.receiving_hospital_id == hospital_org_id,
+            _hospital_referral_scope(hospital_org_id),
             Referral.patient_id == report.patient_id,
             Referral.status != ReferralStatus.DRAFT,
         )
@@ -833,17 +902,39 @@ def start_referral_review(
 ) -> HospitalReferralDetail:
     hospital_org_id = _require_hospital_org_id(ctx)
     referral, _, _ = _get_hospital_referral_or_404(db, referral_id, hospital_org_id)
+    recipient = _get_recipient_row(db, referral.id, hospital_org_id)
 
-    if referral.status != ReferralStatus.SUBMITTED:
+    if referral.accepted_hospital_id is not None or referral.status == ReferralStatus.WITHDRAWN:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="REFERRAL_CLOSED",
+            message="This referral has already been accepted or withdrawn",
+        )
+    if recipient is not None and recipient.status in {
+        ReferralRecipientStatus.REJECTED,
+        ReferralRecipientStatus.WITHDRAWN,
+    }:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RECIPIENT_CLOSED",
+            message="This referral request is closed for your hospital",
+        )
+
+    if referral.status not in {ReferralStatus.SUBMITTED, ReferralStatus.UNDER_REVIEW}:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="INVALID_TRANSITION",
             message="Only submitted referrals can transition to Under Review",
         )
 
+    now = datetime.now(timezone.utc)
     prev = referral.status
     referral.status = ReferralStatus.UNDER_REVIEW
     referral.reviewed_by_user_id = ctx.user.id
+    if recipient is not None:
+        recipient.status = ReferralRecipientStatus.UNDER_REVIEW
+        recipient.reviewed_at = now
+        recipient.reviewed_by_user_id = ctx.user.id
 
     db.add(
         ReferralStatusHistory(
@@ -875,19 +966,102 @@ def approve_referral(
 ) -> HospitalReferralDetail:
     hospital_org_id = _require_hospital_org_id(ctx)
     referral, _, _ = _get_hospital_referral_or_404(db, referral_id, hospital_org_id)
+    recipient = _get_recipient_row(db, referral.id, hospital_org_id)
 
-    if referral.status not in {ReferralStatus.SUBMITTED, ReferralStatus.UNDER_REVIEW}:
+    if recipient is not None and recipient.status in {
+        ReferralRecipientStatus.REJECTED,
+        ReferralRecipientStatus.WITHDRAWN,
+    }:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RECIPIENT_CLOSED",
+            message="This referral request is closed for your hospital",
+        )
+
+    if referral.accepted_hospital_id is not None:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="REFERRAL_ALREADY_ACCEPTED",
+            message="This referral has already been accepted by a hospital",
+        )
+
+    if referral.status not in {
+        ReferralStatus.SUBMITTED,
+        ReferralStatus.UNDER_REVIEW,
+        ReferralStatus.MORE_INFO_REQUESTED,
+    }:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="INVALID_TRANSITION",
             message="Referral must be Submitted or Under Review before approval",
         )
 
+    now = datetime.now(timezone.utc)
     prev = referral.status
-    referral.status = ReferralStatus.APPROVED
-    referral.reviewed_by_user_id = ctx.user.id
-    if payload.review_notes:
-        referral.review_notes = payload.review_notes.strip()
+    notes_clean = payload.review_notes.strip() if payload.review_notes else None
+
+    # Conditional atomic update to prevent concurrent double-acceptance
+    res = db.execute(
+        update(Referral)
+        .where(
+            Referral.id == referral.id,
+            Referral.accepted_hospital_id.is_(None),
+            Referral.status.in_(
+                [
+                    ReferralStatus.SUBMITTED,
+                    ReferralStatus.UNDER_REVIEW,
+                    ReferralStatus.MORE_INFO_REQUESTED,
+                ]
+            ),
+        )
+        .values(
+            accepted_hospital_id=hospital_org_id,
+            receiving_hospital_id=hospital_org_id,
+            status=ReferralStatus.APPROVED,
+            reviewed_by_user_id=ctx.user.id,
+            review_notes=notes_clean if notes_clean is not None else referral.review_notes,
+        )
+    )
+    if res.rowcount == 0:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="REFERRAL_ALREADY_ACCEPTED",
+            message="This referral was already accepted by another hospital",
+        )
+    db.expire(referral)
+
+    if recipient is not None:
+        recipient.status = ReferralRecipientStatus.ACCEPTED
+        recipient.reviewed_at = recipient.reviewed_at or now
+        recipient.response_at = now
+        recipient.response_reason = notes_clean
+        recipient.reviewed_by_user_id = ctx.user.id
+
+    # Withdraw all other pending hospital recipients and notify them
+    other_recipients = db.scalars(
+        select(ReferralRecipient).where(
+            ReferralRecipient.referral_id == referral.id,
+            ReferralRecipient.hospital_id != hospital_org_id,
+            ReferralRecipient.status.notin_(
+                [ReferralRecipientStatus.REJECTED, ReferralRecipientStatus.WITHDRAWN]
+            ),
+        )
+    ).all()
+    for other in other_recipients:
+        other.status = ReferralRecipientStatus.WITHDRAWN
+        other.response_at = now
+        other.response_reason = "Accepted by another hospital"
+        db.add(
+            Notification(
+                user_id=ctx.user.id,
+                organization_id=other.hospital_id,
+                title=f"Referral Accepted Elsewhere ({referral.referral_code})",
+                message="This broadcast referral has been accepted by another MediBridge hospital and is now closed.",
+                category="referral_update",
+                related_entity_type="referral",
+                related_entity_id=str(referral.id),
+            )
+        )
 
     db.add(
         ReferralStatusHistory(
@@ -895,16 +1069,16 @@ def approve_referral(
             from_status=prev,
             to_status=ReferralStatus.APPROVED,
             changed_by_user_id=ctx.user.id,
-            notes=payload.review_notes.strip()
-            if payload.review_notes
-            else "Referral approved by hospital",
+            notes=notes_clean
+            if notes_clean
+            else f"Referral accepted by {ctx.organization.name if ctx.organization else 'Hospital'}",
         )
     )
     _notify_clinic_for_referral(
         db,
         referral=referral,
-        title=f"Referral Approved ({referral.referral_code})",
-        message=f"{ctx.organization.name if ctx.organization else 'Receiving Hospital'} approved referral {referral.referral_code}.",
+        title=f"Referral Accepted ({referral.referral_code})",
+        message=f"{ctx.organization.name if ctx.organization else 'Receiving Hospital'} accepted referral {referral.referral_code}.",
     )
     log_audit_event(
         db,
@@ -927,34 +1101,81 @@ def reject_referral(
 ) -> HospitalReferralDetail:
     hospital_org_id = _require_hospital_org_id(ctx)
     referral, _, _ = _get_hospital_referral_or_404(db, referral_id, hospital_org_id)
+    recipient = _get_recipient_row(db, referral.id, hospital_org_id)
 
-    if referral.status not in {ReferralStatus.SUBMITTED, ReferralStatus.UNDER_REVIEW}:
+    if referral.accepted_hospital_id is not None or referral.status == ReferralStatus.WITHDRAWN:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="REFERRAL_CLOSED",
+            message="This referral has already been accepted or withdrawn",
+        )
+    if recipient is not None and recipient.status in {
+        ReferralRecipientStatus.ACCEPTED,
+        ReferralRecipientStatus.REJECTED,
+        ReferralRecipientStatus.WITHDRAWN,
+    }:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RECIPIENT_CLOSED",
+            message="This referral request is already closed for your hospital",
+        )
+
+    if referral.status not in {
+        ReferralStatus.SUBMITTED,
+        ReferralStatus.UNDER_REVIEW,
+        ReferralStatus.MORE_INFO_REQUESTED,
+    }:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
             code="INVALID_TRANSITION",
             message="Referral must be Submitted or Under Review before rejection",
         )
 
+    now = datetime.now(timezone.utc)
     prev = referral.status
     reason = payload.rejection_reason.strip()
-    referral.status = ReferralStatus.REJECTED
-    referral.reviewed_by_user_id = ctx.user.id
-    referral.rejection_reason = reason
+
+    if recipient is not None:
+        recipient.status = ReferralRecipientStatus.REJECTED
+        recipient.reviewed_at = recipient.reviewed_at or now
+        recipient.response_at = now
+        recipient.response_reason = reason
+        recipient.reviewed_by_user_id = ctx.user.id
+
+    if not referral.is_broadcast:
+        referral.status = ReferralStatus.REJECTED
+        referral.reviewed_by_user_id = ctx.user.id
+        referral.rejection_reason = reason
+    else:
+        remaining_open = (
+            db.scalar(
+                select(func.count(ReferralRecipient.id)).where(
+                    ReferralRecipient.referral_id == referral.id,
+                    ReferralRecipient.status.notin_(
+                        [ReferralRecipientStatus.REJECTED, ReferralRecipientStatus.WITHDRAWN]
+                    ),
+                )
+            )
+            or 0
+        )
+        if remaining_open == 0:
+            referral.status = ReferralStatus.REJECTED
+            referral.rejection_reason = reason
 
     db.add(
         ReferralStatusHistory(
             referral_id=referral.id,
             from_status=prev,
-            to_status=ReferralStatus.REJECTED,
+            to_status=referral.status,
             changed_by_user_id=ctx.user.id,
-            notes=reason,
+            notes=f"{ctx.organization.name if ctx.organization else 'Hospital'} declined: {reason}",
         )
     )
     _notify_clinic_for_referral(
         db,
         referral=referral,
-        title=f"Referral Rejected ({referral.referral_code})",
-        message=f"Reason: {reason}",
+        title=f"Hospital Declined Referral ({referral.referral_code})",
+        message=f"{ctx.organization.name if ctx.organization else 'Hospital'} declined: {reason}",
     )
     log_audit_event(
         db,
@@ -979,6 +1200,23 @@ def request_more_information(
 ) -> HospitalReferralDetail:
     hospital_org_id = _require_hospital_org_id(ctx)
     referral, _, _ = _get_hospital_referral_or_404(db, referral_id, hospital_org_id)
+    recipient = _get_recipient_row(db, referral.id, hospital_org_id)
+
+    if referral.accepted_hospital_id is not None or referral.status == ReferralStatus.WITHDRAWN:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="REFERRAL_CLOSED",
+            message="This referral has already been accepted or withdrawn",
+        )
+    if recipient is not None and recipient.status in {
+        ReferralRecipientStatus.REJECTED,
+        ReferralRecipientStatus.WITHDRAWN,
+    }:
+        raise AppError(
+            status_code=status.HTTP_409_CONFLICT,
+            code="RECIPIENT_CLOSED",
+            message="This referral request is closed for your hospital",
+        )
 
     if referral.status not in {ReferralStatus.SUBMITTED, ReferralStatus.UNDER_REVIEW}:
         raise AppError(
@@ -987,11 +1225,18 @@ def request_more_information(
             message="Can only request information when referral is Submitted or Under Review",
         )
 
+    now = datetime.now(timezone.utc)
     prev = referral.status
     msg = payload.request_message.strip()
     referral.status = ReferralStatus.MORE_INFO_REQUESTED
     referral.reviewed_by_user_id = ctx.user.id
     referral.review_notes = msg
+    if recipient is not None:
+        recipient.status = ReferralRecipientStatus.MORE_INFO_REQUESTED
+        recipient.reviewed_at = recipient.reviewed_at or now
+        recipient.response_at = now
+        recipient.response_reason = msg
+        recipient.reviewed_by_user_id = ctx.user.id
 
     db.add(
         ReferralStatusHistory(
@@ -1137,6 +1382,15 @@ def schedule_referral_appointment(
     referral, patient, _ = _get_hospital_referral_or_404(
         db, referral_id, hospital_org_id
     )
+
+    if referral.accepted_hospital_id != hospital_org_id and not (
+        not referral.is_broadcast and referral.receiving_hospital_id == hospital_org_id
+    ):
+        raise AppError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="NOT_ACCEPTING_HOSPITAL",
+            message="Only the hospital that accepted this referral can schedule an appointment",
+        )
 
     if referral.status not in APPOINTMENT_ELIGIBLE_STATUSES:
         raise AppError(
@@ -1538,6 +1792,15 @@ def create_asha_assistance_request(
         db, referral_id, hospital_org_id
     )
 
+    if referral.accepted_hospital_id != hospital_org_id and not (
+        not referral.is_broadcast and referral.receiving_hospital_id == hospital_org_id
+    ):
+        raise AppError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="NOT_ACCEPTING_HOSPITAL",
+            message="Only the hospital that accepted this referral can schedule an appointment",
+        )
+
     if referral.status not in ASHA_ELIGIBLE_STATUSES:
         raise AppError(
             status_code=status.HTTP_409_CONFLICT,
@@ -1662,6 +1925,15 @@ def assign_asha_worker(
     referral, patient, _ = _get_hospital_referral_or_404(
         db, referral_id, hospital_org_id
     )
+
+    if referral.accepted_hospital_id != hospital_org_id and not (
+        not referral.is_broadcast and referral.receiving_hospital_id == hospital_org_id
+    ):
+        raise AppError(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="NOT_ACCEPTING_HOSPITAL",
+            message="Only the hospital that accepted this referral can schedule an appointment",
+        )
 
     if referral.status not in ASHA_ELIGIBLE_STATUSES:
         raise AppError(

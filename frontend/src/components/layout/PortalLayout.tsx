@@ -75,6 +75,8 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         navigate(`/clinic/referrals/${n.related_entity_id}`);
       } else if (membership?.organization_type === 'hospital') {
         navigate(`/hospital/referrals/${n.related_entity_id}`);
+      } else if (membership?.organization_type === 'community_health_org') {
+        navigate('/asha/assignments');
       }
     }
   };

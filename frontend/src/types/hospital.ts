@@ -37,6 +37,10 @@ export interface HospitalReferralSummary {
   referral_reason: string;
   urgency: ReferralUrgency;
   status: ReferralStatus;
+  is_broadcast?: boolean;
+  recipient_status?: string | null;
+  accepted_hospital_id?: string | null;
+  accepted_by_current_hospital?: boolean;
   created_at: string;
   updated_at: string;
 }

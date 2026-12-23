@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type { PaginatedResponse } from '../types/auth';
 import type {
+  BroadcastHospitalItem,
   ClinicDashboardData,
   ConsentType,
   DiagnosticReport,
@@ -119,6 +120,13 @@ export const clinicApi = {
     return data;
   },
 
+  async listBroadcastHospitals(): Promise<BroadcastHospitalItem[]> {
+    const { data } = await apiClient.get<BroadcastHospitalItem[]>(
+      '/clinic/broadcast-hospitals'
+    );
+    return data;
+  },
+
   async listReferrals(params?: {
     status?: ReferralStatus;
     search?: string;
@@ -135,6 +143,7 @@ export const clinicApi = {
 
   async createReferral(payload: {
     patient_id: string;
+    broadcast_to_all?: boolean;
     receiving_hospital_id?: string;
     department_id?: string;
     requested_department_name?: string;
@@ -153,6 +162,7 @@ export const clinicApi = {
   async updateDraftReferral(
     referralId: string,
     payload: {
+      broadcast_to_all?: boolean;
       receiving_hospital_id?: string;
       department_id?: string;
       requested_department_name?: string;
@@ -188,6 +198,13 @@ export const clinicApi = {
     const { data } = await apiClient.post<ReferralDetail>(
       `/clinic/referrals/${referralId}/responses`,
       payload
+    );
+    return data;
+  },
+
+  async withdrawReferral(referralId: string): Promise<ReferralDetail> {
+    const { data } = await apiClient.post<ReferralDetail>(
+      `/clinic/referrals/${referralId}/withdraw`
     );
     return data;
   },

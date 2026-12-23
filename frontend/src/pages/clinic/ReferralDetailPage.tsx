@@ -154,6 +154,38 @@ export const ReferralDetailPage: React.FC = () => {
               <span>Resume & Edit Draft</span>
             </Button>
           )}
+          {!referral.accepted_hospital_id &&
+            ['submitted', 'under_review', 'more_info_requested'].includes(
+              referral.status
+            ) && (
+              <Button
+                variant="outline"
+                className="border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                disabled={submittingResponse}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      'Withdraw this referral request? Recipient hospitals will be notified.'
+                    )
+                  ) {
+                    return;
+                  }
+                  setSubmittingResponse(true);
+                  setError(null);
+                  try {
+                    const updated = await clinicApi.withdrawReferral(referral.id);
+                    setReferral(updated);
+                    setSuccessMsg('Referral withdrawn.');
+                  } catch (err) {
+                    setError(extractApiError(err, 'Failed to withdraw referral'));
+                  } finally {
+                    setSubmittingResponse(false);
+                  }
+                }}
+              >
+                Withdraw Referral
+              </Button>
+            )}
           <Button variant="outline" onClick={() => window.print()}>
             <Printer className="h-4 w-4" />
             <span>Print Summary</span>
@@ -309,6 +341,100 @@ export const ReferralDetailPage: React.FC = () => {
               </div>
             </dl>
           </div>
+
+          {/* Broadcast & Hospital Response Tracking */}
+          {referral.recipient_summary && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900">
+                  Hospital Response Tracking
+                </h2>
+                {referral.recipient_summary.accepted_hospital_name ? (
+                  <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">
+                    Accepted by {referral.recipient_summary.accepted_hospital_name}
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-800">
+                    {referral.is_broadcast ? 'Broadcast Active' : 'Single Hospital'}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-center text-xs">
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <p className="font-bold text-slate-900 text-base">
+                    {referral.recipient_summary.total_notified}
+                  </p>
+                  <p className="text-slate-500">Notified</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 p-2.5">
+                  <p className="font-bold text-slate-900 text-base">
+                    {referral.recipient_summary.received_count}
+                  </p>
+                  <p className="text-slate-500">Received</p>
+                </div>
+                <div className="rounded-xl bg-sky-50 p-2.5">
+                  <p className="font-bold text-sky-800 text-base">
+                    {referral.recipient_summary.under_review_count}
+                  </p>
+                  <p className="text-sky-700">Reviewing</p>
+                </div>
+                <div className="rounded-xl bg-amber-50 p-2.5">
+                  <p className="font-bold text-amber-800 text-base">
+                    {referral.recipient_summary.more_info_requested_count}
+                  </p>
+                  <p className="text-amber-700">More Info</p>
+                </div>
+                <div className="rounded-xl bg-rose-50 p-2.5">
+                  <p className="font-bold text-rose-800 text-base">
+                    {referral.recipient_summary.rejected_count}
+                  </p>
+                  <p className="text-rose-700">Declined</p>
+                </div>
+              </div>
+
+              {referral.recipients && referral.recipients.length > 0 && (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {referral.recipients.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                    >
+                      <div>
+                        <p className="font-semibold text-slate-900">
+                          {rec.hospital_name}
+                        </p>
+                        {rec.hospital_district && (
+                          <p className="text-slate-500">{rec.hospital_district}</p>
+                        )}
+                        {rec.response_reason && (
+                          <p className="mt-0.5 text-slate-600">
+                            Note: {rec.response_reason}
+                          </p>
+                        )}
+                      </div>
+                      <StatusBadge status={rec.status} />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {referral.appointments && referral.appointments.length > 0 && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs text-emerald-900">
+                  <p className="font-semibold">Confirmed Hospital Appointment</p>
+                  {referral.appointments.map((a) => (
+                    <p key={a.id} className="mt-1">
+                      {a.department_name} — {a.appointment_date} at{' '}
+                      {a.appointment_time.slice(0, 5)}
+                      {a.assigned_doctor_name ? ` (Dr. ${a.assigned_doctor_name})` : ''}
+                      {' · '}
+                      <span className="uppercase font-semibold">{a.status}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Attached Diagnostics */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">

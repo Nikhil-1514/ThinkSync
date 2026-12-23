@@ -19,7 +19,8 @@ export type ReferralStatus =
   | 'patient_contacted'
   | 'visit_scheduled'
   | 'attended'
-  | 'completed';
+  | 'completed'
+  | 'withdrawn';
 
 export interface Patient {
   id: string;
@@ -170,14 +171,46 @@ export interface HospitalDirectoryItem {
   departments: Array<{ id: string; name: string; specialty_code?: string | null }>;
 }
 
+export interface BroadcastHospitalItem {
+  id: string;
+  name: string;
+  facility_type?: string | null;
+  district: string;
+  mandal?: string | null;
+}
+
+export interface ReferralRecipientItem {
+  id: string;
+  hospital_id: string;
+  hospital_name: string;
+  hospital_district?: string | null;
+  status: string;
+  received_at?: string | null;
+  reviewed_at?: string | null;
+  response_at?: string | null;
+  response_reason?: string | null;
+}
+
+export interface ReferralRecipientSummary {
+  total_notified: number;
+  received_count: number;
+  under_review_count: number;
+  more_info_requested_count: number;
+  rejected_count: number;
+  accepted_hospital_id?: string | null;
+  accepted_hospital_name?: string | null;
+}
+
 export interface ReferralSummary {
   id: string;
   referral_code: string;
   patient_id: string;
   patient_code: string;
   patient_name: string;
-  receiving_hospital_id: string;
+  receiving_hospital_id?: string | null;
   receiving_hospital_name: string;
+  accepted_hospital_id?: string | null;
+  is_broadcast?: boolean;
   requested_department_name: string;
   referral_reason: string;
   urgency: ReferralUrgency;
@@ -231,6 +264,17 @@ export interface ReferralDetail extends ReferralSummary {
     contact_status: string;
     assigned_at: string;
   } | null;
+  recipients?: ReferralRecipientItem[];
+  recipient_summary?: ReferralRecipientSummary | null;
+  appointments?: Array<{
+    id: string;
+    department_name: string;
+    appointment_date: string;
+    appointment_time: string;
+    assigned_doctor_name?: string | null;
+    instructions?: string | null;
+    status: string;
+  }>;
 }
 
 export interface ClinicDashboardData {

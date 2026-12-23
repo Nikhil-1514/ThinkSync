@@ -36,7 +36,13 @@ import { HospitalReferralDetailPage } from './pages/hospital/HospitalReferralDet
 import { HospitalAppointmentsPage } from './pages/hospital/HospitalAppointmentsPage';
 import { HospitalAshaPage } from './pages/hospital/HospitalAshaPage';
 import { HospitalPatientRecordsPage } from './pages/hospital/HospitalPatientRecordsPage';
-import { AshaDashboardShell, ComingSoonModule } from './pages/portals/PortalShells';
+import { AshaDashboardPage } from './pages/asha/AshaDashboardPage';
+import { AshaAssignmentsPage } from './pages/asha/AshaAssignmentsPage';
+import { AshaAssignmentDetailPage } from './pages/asha/AshaAssignmentDetailPage';
+import { AshaSchemesPage } from './pages/asha/AshaSchemesPage';
+import { AshaSchemeDetailPage } from './pages/asha/AshaSchemeDetailPage';
+import { AshaTransportPage } from './pages/asha/AshaTransportPage';
+import { AshaTransportDetailPage } from './pages/asha/AshaTransportDetailPage';
 
 const CLINIC_NAV: NavItem[] = [
   { to: '/clinic/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
@@ -59,9 +65,10 @@ const HOSPITAL_NAV: NavItem[] = [
 
 const ASHA_NAV: NavItem[] = [
   { to: '/asha/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/asha/assignments', label: 'Assignments', icon: Users, badge: 'Soon' },
-  { to: '/asha/schemes', label: 'Gov Schemes', icon: HeartHandshake, badge: 'Soon' },
-  { to: '/asha/transport', label: 'Transport', icon: Truck, badge: 'Soon' },
+  { to: '/asha/assignments', label: 'My Assignments', icon: Users },
+  { to: '/asha/schemes', label: 'Government Schemes', icon: HeartHandshake },
+  { to: '/asha/transport', label: 'Transport Assistance', icon: Truck },
+  { to: '/asha/notifications', label: 'Notifications', icon: Bell },
 ];
 
 export function App() {
@@ -128,37 +135,17 @@ export function App() {
           <Route element={<ProtectedRoute allowedOrgTypes={['community_health_org']} />}>
             <Route path="/asha" element={<PortalLayout navItems={ASHA_NAV} mobileFirst />}>
               <Route index element={<Navigate to="dashboard" replace />} />
-              <Route path="dashboard" element={<AshaDashboardShell />} />
+              <Route path="dashboard" element={<AshaDashboardPage />} />
+              <Route path="assignments" element={<AshaAssignmentsPage />} />
               <Route
-                path="assignments"
-                element={
-                  <ComingSoonModule
-                    title="ASHA Assignments & Follow-ups"
-                    phase="Phase 4"
-                    description="Assigned patient list, contact status updates, and follow-up scheduling will be implemented here."
-                  />
-                }
+                path="assignments/:assignmentId"
+                element={<AshaAssignmentDetailPage />}
               />
-              <Route
-                path="schemes"
-                element={
-                  <ComingSoonModule
-                    title="Government Scheme Assistance"
-                    phase="Phase 5"
-                    description="Verified government scheme lookup, eligibility guidance, and document tracking will be implemented here."
-                  />
-                }
-              />
-              <Route
-                path="transport"
-                element={
-                  <ComingSoonModule
-                    title="Transportation Coordination"
-                    phase="Phase 5"
-                    description="Patient transport request and coordination tracking will be implemented here."
-                  />
-                }
-              />
+              <Route path="notifications" element={<NotificationsPage />} />
+              <Route path="schemes" element={<AshaSchemesPage />} />
+              <Route path="schemes/:caseId" element={<AshaSchemeDetailPage />} />
+              <Route path="transport" element={<AshaTransportPage />} />
+              <Route path="transport/:requestId" element={<AshaTransportDetailPage />} />
               <Route path="organization" element={<OrganizationPage />} />
               <Route path="profile" element={<ProfilePage />} />
             </Route>

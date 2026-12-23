@@ -8,6 +8,7 @@ from app.models.enums import (
     ConsentType,
     ExtractionStatus,
     Gender,
+    ReferralRecipientStatus,
     ReferralStatus,
     ReferralUrgency,
 )
@@ -209,6 +210,7 @@ class HospitalDirectoryItem(BaseModel):
 
 class ReferralCreate(BaseModel):
     patient_id: uuid.UUID
+    broadcast_to_all: bool = False
     receiving_hospital_id: Optional[uuid.UUID] = None
     department_id: Optional[uuid.UUID] = None
     requested_department_name: Optional[str] = Field(default=None, max_length=150)
@@ -222,6 +224,7 @@ class ReferralCreate(BaseModel):
 
 
 class ReferralUpdateDraft(BaseModel):
+    broadcast_to_all: Optional[bool] = None
     receiving_hospital_id: Optional[uuid.UUID] = None
     department_id: Optional[uuid.UUID] = None
     requested_department_name: Optional[str] = Field(default=None, max_length=150)
@@ -253,14 +256,46 @@ class ReferralStatusHistoryItem(BaseModel):
     created_at: datetime
 
 
+class BroadcastHospitalItem(BaseModel):
+    id: uuid.UUID
+    name: str
+    facility_type: Optional[str] = None
+    district: str
+    mandal: Optional[str] = None
+
+
+class ReferralRecipientItem(BaseModel):
+    id: uuid.UUID
+    hospital_id: uuid.UUID
+    hospital_name: str
+    hospital_district: Optional[str] = None
+    status: ReferralRecipientStatus
+    received_at: Optional[datetime] = None
+    reviewed_at: Optional[datetime] = None
+    response_at: Optional[datetime] = None
+    response_reason: Optional[str] = None
+
+
+class ReferralRecipientSummary(BaseModel):
+    total_notified: int
+    received_count: int
+    under_review_count: int
+    more_info_requested_count: int
+    rejected_count: int
+    accepted_hospital_id: Optional[uuid.UUID] = None
+    accepted_hospital_name: Optional[str] = None
+
+
 class ReferralSummaryResponse(BaseModel):
     id: uuid.UUID
     referral_code: str
     patient_id: uuid.UUID
     patient_code: str
     patient_name: str
-    receiving_hospital_id: uuid.UUID
+    receiving_hospital_id: Optional[uuid.UUID] = None
     receiving_hospital_name: str
+    accepted_hospital_id: Optional[uuid.UUID] = None
+    is_broadcast: bool = False
     requested_department_name: str
     referral_reason: str
     urgency: ReferralUrgency
@@ -281,6 +316,9 @@ class ReferralDetailResponse(ReferralSummaryResponse):
     attached_tests: List[DiagnosticTestResponse] = []
     status_history: List[ReferralStatusHistoryItem] = []
     asha_assignment: Optional[dict[str, Any]] = None
+    recipients: List[ReferralRecipientItem] = []
+    recipient_summary: Optional[ReferralRecipientSummary] = None
+    appointments: List[dict[str, Any]] = []
 
 
 class ClinicDashboardResponse(BaseModel):

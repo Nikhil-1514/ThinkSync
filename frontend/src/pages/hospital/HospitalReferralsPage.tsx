@@ -232,14 +232,29 @@ export const HospitalReferralsPage: React.FC<{ inboxOnly?: boolean }> = ({
     {
       key: 'status',
       header: 'Status',
-      render: (r) => <StatusBadge status={r.status} />,
+      render: (r) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <StatusBadge status={r.status} />
+          {r.is_broadcast && (
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+              Broadcast
+            </span>
+          )}
+        </div>
+      ),
     },
     {
       key: 'actions',
       header: 'Actions',
       render: (r) => {
+        const closedForMe =
+          Boolean(r.accepted_hospital_id && !r.accepted_by_current_hospital) ||
+          r.recipient_status === 'rejected' ||
+          r.recipient_status === 'withdrawn';
         const isEligibleDecision =
-          canReview && (r.status === 'submitted' || r.status === 'under_review');
+          canReview &&
+          !closedForMe &&
+          (r.status === 'submitted' || r.status === 'under_review');
         const isBusy = busyRowId === r.id;
         return (
           <div

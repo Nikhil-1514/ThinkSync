@@ -38,6 +38,10 @@ export const ReferralNewPage: React.FC = () => {
 
   const [patients, setPatients] = useState<Patient[]>([]);
   const [hospitals, setHospitals] = useState<DirectoryHospitalItem[]>([]);
+  const [broadcastHospitals, setBroadcastHospitals] = useState<
+    import('../../types/clinic').BroadcastHospitalItem[]
+  >([]);
+  const [broadcastToAll, setBroadcastToAll] = useState(!initialHospitalId);
   const [hospitalDistrictFilter, setHospitalDistrictFilter] = useState('');
   const [departments, setDepartments] = useState<DirectoryDepartmentItem[]>([]);
   const [loadingDepts, setLoadingDepts] = useState(false);
@@ -70,17 +74,20 @@ export const ReferralNewPage: React.FC = () => {
   useEffect(() => {
     const init = async () => {
       try {
-        const [patRes, hospRes] = await Promise.all([
+        const [patRes, hospRes, bHospRes] = await Promise.all([
           clinicApi.listPatients({ page_size: 100 }),
           directoryApi.listHospitals(),
+          clinicApi.listBroadcastHospitals(),
         ]);
         setPatients(patRes.items);
         setHospitals(hospRes);
+        setBroadcastHospitals(bHospRes);
 
         if (draftId) {
           const draft = await clinicApi.getReferral(draftId);
           setPatientId(draft.patient_id);
-          setHospitalId(draft.receiving_hospital_id);
+          setBroadcastToAll(Boolean(draft.is_broadcast));
+          setHospitalId(draft.receiving_hospital_id ?? '');
           setDepartmentName(draft.requested_department_name);
           setUrgency(draft.urgency);
           setReason(draft.referral_reason);
@@ -93,9 +100,16 @@ export const ReferralNewPage: React.FC = () => {
             setPatientId(patRes.items[0].id);
           }
           if (initialHospitalId) {
+            setBroadcastToAll(false);
             setHospitalId(initialHospitalId);
-          } else if (hospRes.length > 0) {
-            setHospitalId(hospRes[0].id);
+          } else {
+            setDepartmentName('General Medicine');
+            if (hospRes.length > 0) {
+              const demoHosp = hospRes.find((h) =>
+                h.name.toLowerCase().includes('district apex referral hospital')
+              );
+              setHospitalId((demoHosp ?? hospRes[0]).id);
+            }
           }
         }
       } catch (err) {
@@ -210,7 +224,12 @@ export const ReferralNewPage: React.FC = () => {
   const checklist = [
     { label: 'Patient selected', ok: Boolean(patientId) },
     { label: 'Active patient consent recorded', ok: hasActiveConsent && consentConfirmed },
-    { label: 'Receiving hospital selected', ok: Boolean(hospitalId) },
+    {
+      label: broadcastToAll
+        ? `Broadcast target (${broadcastHospitals.length} hospitals)`
+        : 'Receiving hospital selected',
+      ok: broadcastToAll ? broadcastHospitals.length > 0 : Boolean(hospitalId),
+    },
     { label: 'Referral reason entered (5+ chars)', ok: reason.trim().length >= 5 },
     {
       label: 'Relevant diagnostic records selected',
@@ -220,16 +239,17 @@ export const ReferralNewPage: React.FC = () => {
 
   const handleSaveDraft = async () => {
     setError(null);
-    if (!patientId || !hospitalId) {
-      setError('Select a patient and receiving hospital to save a draft.');
+    if (!patientId || (!broadcastToAll && !hospitalId)) {
+      setError('Select a patient and receiving option to save a draft.');
       return;
     }
     setSubmitting(true);
     try {
       const saved = draftId
         ? await clinicApi.updateDraftReferral(draftId, {
-            receiving_hospital_id: hospitalId,
-            department_id: departmentId || undefined,
+            broadcast_to_all: broadcastToAll,
+            receiving_hospital_id: broadcastToAll ? undefined : hospitalId,
+            department_id: broadcastToAll ? undefined : departmentId || undefined,
             requested_department_name: departmentName.trim() || 'General Medicine',
             referral_reason: reason.trim() || 'Draft referral (pending completion)',
             clinical_notes: clinicalNotes.trim() || undefined,
@@ -241,8 +261,9 @@ export const ReferralNewPage: React.FC = () => {
           })
         : await clinicApi.createReferral({
             patient_id: patientId,
-            receiving_hospital_id: hospitalId,
-            department_id: departmentId || undefined,
+            broadcast_to_all: broadcastToAll,
+            receiving_hospital_id: broadcastToAll ? undefined : hospitalId,
+            department_id: broadcastToAll ? undefined : departmentId || undefined,
             requested_department_name: departmentName.trim() || 'General Medicine',
             referral_reason: reason.trim() || 'Draft referral (pending completion)',
             clinical_notes: clinicalNotes.trim() || undefined,
@@ -263,8 +284,8 @@ export const ReferralNewPage: React.FC = () => {
   const handleOpenConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!patientId || !hospitalId || !departmentName.trim()) {
-      setError('Please select a patient, receiving hospital, and department.');
+    if (!patientId || (!broadcastToAll && !hospitalId) || !departmentName.trim()) {
+      setError('Please select a patient, receiving option, and department.');
       return;
     }
     if (reason.trim().length < 5) {
@@ -295,8 +316,9 @@ export const ReferralNewPage: React.FC = () => {
     try {
       const created = draftId
         ? await clinicApi.updateDraftReferral(draftId, {
-            receiving_hospital_id: hospitalId,
-            department_id: departmentId || undefined,
+            broadcast_to_all: broadcastToAll,
+            receiving_hospital_id: broadcastToAll ? undefined : hospitalId,
+            department_id: broadcastToAll ? undefined : departmentId || undefined,
             requested_department_name: departmentName.trim(),
             referral_reason: reason.trim(),
             clinical_notes: combinedNotes,
@@ -308,8 +330,9 @@ export const ReferralNewPage: React.FC = () => {
           })
         : await clinicApi.createReferral({
             patient_id: patientId,
-            receiving_hospital_id: hospitalId,
-            department_id: departmentId || undefined,
+            broadcast_to_all: broadcastToAll,
+            receiving_hospital_id: broadcastToAll ? undefined : hospitalId,
+            department_id: broadcastToAll ? undefined : departmentId || undefined,
             requested_department_name: departmentName.trim(),
             referral_reason: reason.trim(),
             clinical_notes: combinedNotes,
@@ -391,41 +414,116 @@ export const ReferralNewPage: React.FC = () => {
               </select>
             </div>
 
-            <div className="sm:col-span-2 grid gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-slate-700">
-                  Filter by District
-                </label>
-                <select
-                  value={hospitalDistrictFilter}
-                  onChange={(e) => setHospitalDistrictFilter(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700"
+            <div className="sm:col-span-2 space-y-3">
+              <label className="block text-sm font-medium text-slate-700">
+                Receiving Hospital Option *
+              </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+                    broadcastToAll
+                      ? 'border-sky-500 bg-sky-50 text-sky-950'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
                 >
-                  <option value="">All Districts ({hospitals.length})</option>
-                  {AP_DISTRICTS.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <SearchableSelect
-                  label="Receiving Hospital *"
-                  placeholder="Search hospital by name, district, or mandal..."
-                  options={filteredHospitals.map((h) => ({
-                    value: h.id,
-                    label: h.name,
-                    sublabel: `${h.facility_type ?? 'Hospital'} • ${h.district}${
-                      h.mandal ? `, ${h.mandal}` : ''
-                    }`,
-                    searchText: `${h.town ?? ''} ${h.state ?? ''}`,
-                  }))}
-                  value={hospitalId}
-                  onChange={handleHospitalChange}
-                />
+                  <input
+                    type="radio"
+                    name="routingMode"
+                    checked={broadcastToAll}
+                    onChange={() => setBroadcastToAll(true)}
+                    className="mt-0.5 h-4 w-4 text-sky-600"
+                  />
+                  <div>
+                    <p className="font-semibold">
+                      Broadcast to all registered MediBridge hospitals
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Sends this referral request to{' '}
+                      <strong>{broadcastHospitals.length}</strong> active registered hospital(s).
+                    </p>
+                  </div>
+                </label>
+                <label
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+                    !broadcastToAll
+                      ? 'border-sky-500 bg-sky-50 text-sky-950'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="routingMode"
+                    checked={!broadcastToAll}
+                    onChange={() => setBroadcastToAll(false)}
+                    className="mt-0.5 h-4 w-4 text-sky-600"
+                  />
+                  <div>
+                    <p className="font-semibold">
+                      Select a specific hospital (optional)
+                    </p>
+                    <p className="mt-0.5 text-slate-600">
+                      Route directly to one chosen hospital.
+                    </p>
+                  </div>
+                </label>
               </div>
             </div>
+
+            {!broadcastToAll && (
+              <div className="sm:col-span-2 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1.5 block text-sm font-medium text-slate-700">
+                    Filter by District
+                  </label>
+                  <select
+                    value={hospitalDistrictFilter}
+                    onChange={(e) => setHospitalDistrictFilter(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-700"
+                  >
+                    <option value="">All Districts ({hospitals.length})</option>
+                    {AP_DISTRICTS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <SearchableSelect
+                    label="Receiving Hospital *"
+                    placeholder="Search hospital by name, district, or mandal..."
+                    options={filteredHospitals.map((h) => ({
+                      value: h.id,
+                      label: h.name,
+                      sublabel: `${h.facility_type ?? 'Hospital'} • ${h.district}${
+                        h.mandal ? `, ${h.mandal}` : ''
+                      }`,
+                      searchText: `${h.town ?? ''} ${h.state ?? ''}`,
+                    }))}
+                    value={hospitalId}
+                    onChange={handleHospitalChange}
+                  />
+                  {(() => {
+                    const sel = hospitals.find((h) => h.id === hospitalId);
+                    if (!sel) return null;
+                    const isDemoPortal = sel.name
+                      .toLowerCase()
+                      .includes('district apex referral hospital');
+                    return (
+                      <p
+                        className={`mt-1 text-xs ${
+                          isDemoPortal ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {isDemoPortal
+                          ? 'Connected Demo Hospital: Referrals sent here appear in the Hospital Portal (hospital@medibridge.demo).'
+                          : 'Directory Hospital: Only District Apex Referral Hospital is linked to the hospital@medibridge.demo login.'}
+                      </p>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="mb-1.5 block text-sm font-medium text-slate-700">
@@ -435,7 +533,7 @@ export const ReferralNewPage: React.FC = () => {
                 <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
                   Loading departments...
                 </div>
-              ) : departments.length > 0 ? (
+              ) : !broadcastToAll && departments.length > 0 ? (
                 <select
                   value={departmentId}
                   onChange={(e) => {
@@ -686,10 +784,18 @@ export const ReferralNewPage: React.FC = () => {
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-500">Receiving Hospital & Department</p>
+            <p className="text-xs text-slate-500">Receiving Target & Department</p>
             <p className="font-semibold text-slate-900">
-              {selectedHospital?.name} — {departmentName}
+              {broadcastToAll
+                ? `Broadcast to ${broadcastHospitals.length} registered hospital(s)`
+                : selectedHospital?.name}{' '}
+              — {departmentName}
             </p>
+            {broadcastToAll && (
+              <p className="mt-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs text-sky-900">
+                Broadcasting sends a referral request, not a confirmed appointment. Once one hospital accepts, pending requests to other hospitals are closed automatically.
+              </p>
+            )}
           </div>
           <div>
             <p className="text-xs text-slate-500">Urgency</p>

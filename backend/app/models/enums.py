@@ -58,6 +58,17 @@ class ReferralStatus(str, enum.Enum):
     VISIT_SCHEDULED = "visit_scheduled"
     ATTENDED = "attended"
     COMPLETED = "completed"
+    WITHDRAWN = "withdrawn"
+
+
+class ReferralRecipientStatus(str, enum.Enum):
+    SENT = "sent"
+    RECEIVED = "received"
+    UNDER_REVIEW = "under_review"
+    MORE_INFO_REQUESTED = "more_info_requested"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
 
 
 class ContactStatus(str, enum.Enum):
@@ -71,20 +82,49 @@ class ContactStatus(str, enum.Enum):
 
 
 class SchemeApplicationStatus(str, enum.Enum):
+    NOT_STARTED = "not_started"
+    RECOMMENDED = "recommended"
+    DISCUSSED_WITH_PATIENT = "discussed_with_patient"
+    PATIENT_INTERESTED = "patient_interested"
     POTENTIAL_ELIGIBILITY = "potential_eligibility"
     VERIFICATION_PENDING = "verification_pending"
     DOCUMENTS_REQUIRED = "documents_required"
+    DOCUMENTS_PENDING = "documents_pending"
+    DOCUMENTS_COLLECTED = "documents_collected"
+    READY_FOR_APPLICATION = "ready_for_application"
+    IN_PROGRESS = "in_progress"
     APPLICATION_INITIATED = "application_initiated"
+    APPLICATION_SUBMITTED = "application_submitted"
+    APPLICATION_SUBMITTED_EXTERNALLY = "application_submitted_externally"
+    UNDER_OFFICIAL_REVIEW = "under_official_review"
     APPLICATION_APPROVED = "application_approved"
+    APPROVED = "approved"
     APPLICATION_REJECTED = "application_rejected"
+    REJECTED = "rejected"
+    COMPLETED = "completed"
+    ASSISTANCE_COMPLETED = "assistance_completed"
+    WITHDRAWN = "withdrawn"
+
+
+class SchemeEligibilityStatus(str, enum.Enum):
+    POTENTIALLY_ELIGIBLE = "potentially_eligible"
+    NEEDS_INFORMATION = "needs_information"
+    NOT_MATCHED = "not_matched"
+    OFFICIALLY_VERIFIED = "officially_verified"
 
 
 class TransportStatus(str, enum.Enum):
     NOT_REQUIRED = "not_required"
     REQUIRED = "required"
+    REQUESTED = "requested"
     ASSISTANCE_REQUESTED = "assistance_requested"
+    CONTACTING_PROVIDER = "contacting_provider"
+    ARRANGED = "arranged"
     TRANSPORT_ARRANGED = "transport_arranged"
+    PATIENT_INFORMED = "patient_informed"
+    UNAVAILABLE = "unavailable"
     TRANSPORT_UNAVAILABLE = "transport_unavailable"
+    CANCELLED = "cancelled"
     COMPLETED = "completed"
 
 

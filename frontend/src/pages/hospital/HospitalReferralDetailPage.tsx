@@ -287,13 +287,23 @@ export const HospitalReferralDetailPage: React.FC = () => {
     );
   }
 
+  const closedForHospital =
+    Boolean(
+      referral.accepted_hospital_id && !referral.accepted_by_current_hospital
+    ) ||
+    referral.recipient_status === 'rejected' ||
+    referral.recipient_status === 'withdrawn' ||
+    referral.status === 'withdrawn';
+
   const canDecide =
     isReviewer &&
+    !closedForHospital &&
     (referral.status === 'submitted' || referral.status === 'under_review');
   const hasActiveAppt = referral.appointments.some(
     (a) => a.status === 'scheduled' || a.status === 'rescheduled'
   );
   const canScheduleAppt =
+    !closedForHospital &&
     !hasActiveAppt &&
     ['approved', 'awaiting_asha_allocation', 'asha_assigned', 'patient_contacted', 'visit_scheduled'].includes(
       referral.status
